@@ -130,6 +130,7 @@ import com.junkfood.seal.util.DownloadType.Playlist
 import com.junkfood.seal.util.DownloadType.Video
 import com.junkfood.seal.util.DownloadType.entries
 import com.junkfood.seal.util.DownloadUtil
+import com.junkfood.seal.util.ErrorTranslator
 import com.junkfood.seal.util.FORMAT_SELECTION
 import com.junkfood.seal.util.PreferenceStrings
 import com.junkfood.seal.util.PreferenceUtil
@@ -290,6 +291,15 @@ private fun ErrorPage(modifier: Modifier = Modifier, state: Error, onActionPost:
                 }
             }
         }
+    val rawMessage = state.throwable.message.orEmpty()
+    val translatedMessage = ErrorTranslator.translate(state.throwable)
+    val displayErrorText =
+        if (translatedMessage.isNotBlank() && translatedMessage != rawMessage.trim()) {
+            "$translatedMessage\n\n$rawMessage"
+        } else {
+            rawMessage
+        }
+
     Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(
             imageVector = Icons.Outlined.ErrorOutline,
@@ -302,7 +312,7 @@ private fun ErrorPage(modifier: Modifier = Modifier, state: Error, onActionPost:
             modifier = Modifier.padding(top = 12.dp),
         )
         Text(
-            text = state.throwable.message.toString(),
+            text = displayErrorText,
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier =
@@ -314,7 +324,13 @@ private fun ErrorPage(modifier: Modifier = Modifier, state: Error, onActionPost:
         )
 
         Row(modifier = Modifier) {
-            FilledTonalButton(onClick = { onActionPost(state.action) }) { Text("Retry") }
+            FilledTonalButton(onClick = { onActionPost(state.action) }) {
+                Text(stringResource(R.string.retry))
+            }
+            Spacer(Modifier.width(8.dp))
+            FilledTonalButton(onClick = { onActionPost(Action.SniffImages(url)) }) {
+                Text(stringResource(R.string.sniff_images))
+            }
             Spacer(Modifier.width(8.dp))
             Button(
                 onClick = {

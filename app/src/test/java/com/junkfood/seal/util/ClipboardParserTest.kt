@@ -50,4 +50,12 @@ class ClipboardParserTest {
         assertNull(ClipboardParser.extractCleanUrl("Just a plain text message without any links."))
         assertNull(ClipboardParser.extractCleanUrl("1234567890!@#$%^&*()"))
     }
+
+    @Test
+    fun testExtractAllCleanUrls_multipleLinks() {
+        val multiShare =
+            "推荐两个视频：1. https://b23.tv/BV1xx411c7mD，2. (https://v.douyin.com/i8aBcDe/)！"
+        val urls = ClipboardParser.extractAllCleanUrls(multiShare)
+        assertEquals(listOf("https://b23.tv/BV1xx411c7mD", "https://v.douyin.com/i8aBcDe/"), urls)
+    }
 }

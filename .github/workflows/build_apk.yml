@@ -27,6 +27,16 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Build Release APK (R8 Optimized)
+        run: ./gradlew assembleGenericRelease --stacktrace
+
+      - name: Upload Release APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Seal-Release-APKs
+          path: app/build/outputs/apk/generic/release/*.apk
+          retention-days: 30
+
       - name: Build Debug APK
         run: ./gradlew assembleGenericDebug --stacktrace
 

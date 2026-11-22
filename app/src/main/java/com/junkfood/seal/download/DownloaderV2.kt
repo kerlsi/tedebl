@@ -20,9 +20,13 @@ import com.junkfood.seal.download.Task.RestartableAction.Download
 import com.junkfood.seal.download.Task.RestartableAction.FetchInfo
 import com.junkfood.seal.download.Task.TypeInfo
 import com.junkfood.seal.util.DownloadUtil
+import com.junkfood.seal.util.ErrorTranslator
 import com.junkfood.seal.util.FileUtil
+import com.junkfood.seal.util.ImageDownloadUtil
+import com.junkfood.seal.util.ImageSniffer
 import com.junkfood.seal.util.NotificationUtil
 import com.junkfood.seal.util.PreferenceUtil
+import com.junkfood.seal.util.ToastUtil
 import com.junkfood.seal.util.VideoInfo
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlin.collections.component1
@@ -266,12 +270,51 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
                         if (throwable is YoutubeDL.CanceledException) {
                             return@onFailure
                         }
-                        task.downloadState = Error(throwable = throwable, action = FetchInfo)
+                        // Fallback: attempt lightweight WebView image sniffing for image/gallery posts
+                        if (playlistIndex == null) {
+                            val sniffedImages = ImageSniffer.sniffImagesSuspend(appContext, url)
+                            if (sniffedImages.isNotEmpty()) {
+                                val foundText = appContext.getString(R.string.sniff_images_found, sniffedImages.size)
+                                ToastUtil.makeToastSuspend(foundText)
+                                viewState = viewState.copy(
+                                    title = foundText,
+                                    thumbnailUrl = sniffedImages.first(),
+                                )
+                                val files = ImageDownloadUtil.downloadImages(
+                                    appContext = appContext,
+                                    imageUrls = sniffedImages,
+                                    pageUrl = url,
+                                ) { current, total ->
+                                    val pct = (current * 100) / total.coerceAtLeast(1)
+                                    NotificationUtil.notifyProgress(
+                                        notificationId = notificationId,
+                                        progress = pct,
+                                        text = appContext.getString(R.string.downloading_images, current, total),
+                                        title = viewState.title,
+                                        taskId = id,
+                                    )
+                                }
+                                if (files.isNotEmpty()) {
+                                    task.downloadState = Completed(files.first().absolutePath)
+                                    NotificationUtil.finishNotification(
+                                        notificationId = notificationId,
+                                        title = viewState.title,
+                                        text = appContext.getString(R.string.images_download_success, files.size),
+                                        intent = null,
+                                    )
+                                    return@onFailure
+                                }
+                            }
+                        }
+
+                        val translatedError = ErrorTranslator.translate(throwable)
+                        val enrichedThrowable = Throwable("$translatedError\n\n${throwable.message.orEmpty()}", throwable)
+                        task.downloadState = Error(throwable = enrichedThrowable, action = FetchInfo)
                         NotificationUtil.notifyError(
                             title = viewState.title,
                             textId = R.string.download_error_msg,
                             notificationId = notificationId,
-                            report = throwable.stackTraceToString(),
+                            report = "$translatedError\n${throwable.stackTraceToString()}",
                         )
                     }
             }

@@ -278,13 +278,27 @@ object UpdateUtil {
                         return@find it.name?.contains(preferredArch) ?: false
                     }
                     ?.browserDownloadUrl ?: return@withContext emptyFlow()
-            val request = Request.Builder().url(targetUrl).build()
-            try {
-                val response = client.newCall(request).execute()
-                val responseBody = response.body
-                return@withContext responseBody.downloadFileWithProgress(context.getLatestApk())
-            } catch (e: Exception) {
-                e.printStackTrace()
+
+            val candidateMirrors =
+                (listOf(NetworkMirrorUtil.DIRECT_CONNECTION) + NetworkMirrorUtil.DEFAULT_MIRRORS)
+                    .distinct()
+
+            for (mirror in candidateMirrors) {
+                val candidateUrl = NetworkMirrorUtil.wrapUrlWithMirror(targetUrl, mirror)
+                val request = Request.Builder().url(candidateUrl).build()
+                try {
+                    val response = client.newCall(request).execute()
+                    if (response.isSuccessful) {
+                        val responseBody = response.body
+                        return@withContext responseBody.downloadFileWithProgress(
+                            context.getLatestApk()
+                        )
+                    } else {
+                        response.close()
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "APK download attempt failed via $mirror ($candidateUrl): ${e.message}")
+                }
             }
             emptyFlow()
         }

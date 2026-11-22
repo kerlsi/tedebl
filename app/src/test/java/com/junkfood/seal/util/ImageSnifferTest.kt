@@ -62,4 +62,24 @@ class ImageSnifferTest {
         assertFalse(ImageSniffer.isTargetImage("https://example.com/badge_gold.png"))
         assertFalse(ImageSniffer.isTargetImage(""))
     }
+
+    @Test
+    fun testResolveReferer_antiHotlinkingDomains() {
+        assertEquals(
+            "https://weibo.com/",
+            ImageDownloadUtil.resolveReferer("https://wx1.sinaimg.cn/large/abc.jpg"),
+        )
+        assertEquals(
+            "https://www.bilibili.com/",
+            ImageDownloadUtil.resolveReferer("https://i0.hdslb.com/bfs/article/123.jpg"),
+        )
+        assertEquals(
+            "https://www.xiaohongshu.com/",
+            ImageDownloadUtil.resolveReferer("https://sns-webpic-qc.xhscdn.com/1000/xyz"),
+        )
+        assertEquals(
+            "https://custom.site/post/1",
+            ImageDownloadUtil.resolveReferer("https://cdn.custom.site/img.jpg", "https://custom.site/post/1"),
+        )
+    }
 }

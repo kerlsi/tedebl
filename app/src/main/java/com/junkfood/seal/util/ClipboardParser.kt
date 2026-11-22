@@ -19,28 +19,35 @@ object ClipboardParser {
      * @return Clean extracted URL string, or null if no valid URL is found.
      */
     fun extractCleanUrl(rawText: String): String? {
-        if (rawText.isBlank()) return null
+        return extractAllCleanUrls(rawText).firstOrNull()
+    }
+
+    /**
+     * Extracts all clean HTTP/HTTPS URLs from raw clipboard or share text.
+     *
+     * @param rawText Verbose clipboard or shared text.
+     * @return List of clean extracted URLs.
+     */
+    fun extractAllCleanUrls(rawText: String): List<String> {
+        if (rawText.isBlank()) return emptyList()
         val trimmed = rawText.trim()
 
-        // 1. Try matching standard http:// or https:// URL
-        val match = HTTP_URL_REGEX.find(trimmed)
-        if (match != null) {
-            val cleaned = cleanUrl(match.value)
-            if (cleaned.isNotBlank()) {
-                return cleaned
-            }
+        // 1. Try matching standard http:// or https:// URLs
+        val httpMatches =
+            HTTP_URL_REGEX.findAll(trimmed)
+                .map { cleanUrl(it.value) }
+                .filter { it.isNotBlank() }
+                .toList()
+        if (httpMatches.isNotEmpty()) {
+            return httpMatches
         }
 
-        // 2. Fallback: match schemeless URL
-        val schemelessMatch = SCHEMELESS_URL_REGEX.find(trimmed)
-        if (schemelessMatch != null) {
-            val cleaned = cleanUrl(schemelessMatch.value)
-            if (cleaned.isNotBlank() && cleaned.contains('.')) {
-                return "https://$cleaned"
-            }
-        }
-
-        return null
+        // 2. Fallback: match schemeless URLs
+        return SCHEMELESS_URL_REGEX.findAll(trimmed)
+            .map { cleanUrl(it.value) }
+            .filter { it.isNotBlank() && it.contains('.') }
+            .map { "https://$it" }
+            .toList()
     }
 
     private fun cleanUrl(raw: String): String {

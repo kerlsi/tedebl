@@ -15,7 +15,10 @@ import com.junkfood.seal.App.Companion.stopService
 import com.junkfood.seal.database.objects.CommandTemplate
 import com.junkfood.seal.util.COMMAND_DIRECTORY
 import com.junkfood.seal.util.DownloadUtil
+import com.junkfood.seal.util.ErrorTranslator
 import com.junkfood.seal.util.FileUtil
+import com.junkfood.seal.util.ImageDownloadUtil
+import com.junkfood.seal.util.ImageSniffer
 import com.junkfood.seal.util.NotificationUtil
 import com.junkfood.seal.util.PlaylistEntry
 import com.junkfood.seal.util.PlaylistResult
@@ -299,6 +302,20 @@ object Downloader {
                 updateState(State.FetchingInfo)
                 DownloadUtil.fetchVideoInfoFromUrl(url = url, preferences = preferences)
                     .onFailure {
+                        val sniffedImages = ImageSniffer.sniffImagesSuspend(context, url)
+                        if (sniffedImages.isNotEmpty()) {
+                            updateState(State.DownloadingVideo)
+                            val files = ImageDownloadUtil.downloadImages(
+                                appContext = context,
+                                imageUrls = sniffedImages,
+                                pageUrl = url,
+                            )
+                            if (files.isNotEmpty()) {
+                                downloadResultTemp = Result.success(files.map { f -> f.absolutePath })
+                                finishProcessing()
+                                return@onFailure
+                            }
+                        }
                         manageDownloadError(
                             th = it,
                             url = url,
@@ -529,11 +546,19 @@ object Downloader {
         ToastUtil.makeToastSuspend(context.getString(resId))
 
         val notificationTitle = title ?: url
+        val translated = ErrorTranslator.translate(th)
+        val rawMessage = th.message.orEmpty()
+        val combinedReport =
+            if (translated.isNotBlank() && translated != rawMessage.trim()) {
+                "$translated\n\n$rawMessage"
+            } else {
+                rawMessage
+            }
 
         if (isFetchingInfo) {
-            fetchInfoError(url = url.toString(), errorReport = th.message.toString())
+            fetchInfoError(url = url.toString(), errorReport = combinedReport)
         } else {
-            downloadError(url = url.toString(), errorReport = th.message.toString())
+            downloadError(url = url.toString(), errorReport = combinedReport)
         }
 
         notificationId?.let {

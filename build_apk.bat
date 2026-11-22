@@ -23,14 +23,14 @@ if not defined JAVA_HOME (
 echo [1/2] 正在清理与准备 Gradle 构建环境...
 call gradlew.bat clean
 
-echo [2/2] 正在编译 Debug APK 安装包...
-call gradlew.bat assembleGenericDebug
+echo [2/2] 正在编译 R8 优化的 Release APK 安装包...
+call gradlew.bat assembleGenericRelease
 
 if %errorlevel% equ 0 (
     echo.
     echo ===================================================
     echo [成功] APK 打包完成！
-    echo 安装包路径: app\build\outputs\apk\generic\debug\
+    echo 安装包路径: app\build\outputs\apk\generic\release\
     echo ===================================================
 ) else (
     echo.

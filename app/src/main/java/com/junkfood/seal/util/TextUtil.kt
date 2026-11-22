@@ -106,8 +106,12 @@ fun Number?.toBitrateText(): String {
     }
 }
 
-fun getErrorReport(th: Throwable, url: String): String =
-    App.getVersionReport() + "\nURL: ${url}\n${th.message}"
+fun getErrorReport(th: Throwable, url: String): String {
+    val translated = ErrorTranslator.translate(th)
+    val rawMsg = th.message.orEmpty()
+    val diagnosis = if (translated.isNotBlank() && translated != rawMsg.trim()) "\n诊断提示: $translated" else ""
+    return App.getVersionReport() + "\nURL: ${url}$diagnosis\n${rawMsg}"
+}
 
 @Deprecated(
     "Use findURLsFromString instead",
@@ -117,6 +121,11 @@ fun matchUrlFromString(s: String, isMatchingMultiLink: Boolean = false): String 
     findURLsFromString(s, !isMatchingMultiLink).joinToString(separator = "\n")
 
 fun findURLsFromString(input: String, firstMatchOnly: Boolean = false): List<String> {
+    val cleanedUrls = ClipboardParser.extractAllCleanUrls(input)
+    if (cleanedUrls.isNotEmpty()) {
+        return if (firstMatchOnly) listOf(cleanedUrls.first()) else cleanedUrls
+    }
+
     val result = mutableListOf<String>()
     val pattern = Pattern.compile(URL_REGEX_PATTERN)
 

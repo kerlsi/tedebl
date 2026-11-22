@@ -2,11 +2,16 @@ package com.junkfood.seal.ui.page.downloadv2.configure
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.junkfood.seal.App.Companion.context
+import com.junkfood.seal.R
 import com.junkfood.seal.database.objects.CommandTemplate
 import com.junkfood.seal.download.DownloaderV2
 import com.junkfood.seal.download.Task
 import com.junkfood.seal.util.DownloadUtil
+import com.junkfood.seal.util.ImageDownloadUtil
+import com.junkfood.seal.util.ImageSniffer
 import com.junkfood.seal.util.PlaylistResult
+import com.junkfood.seal.util.ToastUtil
 import com.junkfood.seal.util.VideoInfo
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +81,8 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
             val preferences: DownloadUtil.DownloadPreferences,
         ) : Action
 
+        data class SniffImages(val url: String) : Action
+
         data object Cancel : Action
     }
 
@@ -100,12 +107,36 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                 is Action.FetchPlaylist -> fetchPlaylist(this)
                 is Action.DownloadWithPreset -> downloadWithPreset(urlList, preferences)
                 is Action.RunCommand -> runCommand(url, template, preferences)
+                is Action.SniffImages -> sniffImagesFromUrl(url)
                 Action.HideSheet -> hideDialog()
                 is Action.ShowSheet -> showDialog(this)
                 Action.Cancel -> cancel()
                 Action.Reset -> resetSelectionState()
             }
         }
+    }
+
+    private fun sniffImagesFromUrl(url: String) {
+        val job =
+            viewModelScope.launch(Dispatchers.IO) {
+                ToastUtil.makeToastSuspend(context.getString(R.string.sniffing_images))
+                val images = ImageSniffer.sniffImagesSuspend(context, url)
+                if (images.isNotEmpty()) {
+                    ToastUtil.makeToastSuspend(
+                        context.getString(R.string.sniff_images_found, images.size)
+                    )
+                    ImageDownloadUtil.downloadImages(
+                        appContext = context,
+                        imageUrls = images,
+                        pageUrl = url,
+                    )
+                    withContext(Dispatchers.Main) { hideDialog() }
+                } else {
+                    ToastUtil.makeToastSuspend(context.getString(R.string.sniff_images_not_found))
+                    withContext(Dispatchers.Main) { hideDialog() }
+                }
+            }
+        mSheetStateFlow.update { SheetState.Loading(taskKey = "SniffImages_$url", job = job) }
     }
 
     private fun proceedWithUrls(action: Action.ProceedWithURLs) {

@@ -6,23 +6,47 @@ import android.os.Environment
 import android.util.Log
 import com.junkfood.seal.App.Companion.context
 import com.junkfood.seal.R
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.File
-import java.io.FileOutputStream
-import java.util.concurrent.TimeUnit
 
 object ImageDownloadUtil {
 
     private const val TAG = "ImageDownloadUtil"
+    private const val MAX_CONCURRENT_DOWNLOADS = 4
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    /**
+     * Resolves an appropriate Referer header for strict anti-hotlinking CDNs (Weibo, Bilibili, Xiaohongshu, etc.).
+     */
+    internal fun resolveReferer(imageUrl: String, pageUrl: String? = null): String {
+        val lower = imageUrl.lowercase(Locale.ROOT)
+        return when {
+            lower.contains("sinaimg.cn") -> "https://weibo.com/"
+            lower.contains("hdslb.com") -> "https://www.bilibili.com/"
+            lower.contains("xhscdn.com") -> "https://www.xiaohongshu.com/"
+            lower.contains("twimg.com") -> "https://x.com/"
+            lower.contains("douyinpic.com") || lower.contains("byteimg.com") -> "https://www.douyin.com/"
+            !pageUrl.isNullOrBlank() -> pageUrl
+            else -> imageUrl
+        }
+    }
 
     /**
      * Downloads a list of image URLs concurrently on Dispatchers.IO and saves them to Pictures/Seal/<title>.
@@ -32,6 +56,7 @@ object ImageDownloadUtil {
         appContext: Context = context,
         imageUrls: List<String>,
         albumTitle: String = "Images",
+        pageUrl: String? = null,
         onProgress: ((current: Int, total: Int) -> Unit)? = null,
     ): List<File> = withContext(Dispatchers.IO) {
         if (imageUrls.isEmpty()) return@withContext emptyList()
@@ -41,49 +66,60 @@ object ImageDownloadUtil {
         val cleanAlbumName = albumTitle.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().ifEmpty { "Images" }
         val targetFolder = File(sealDir, cleanAlbumName).apply { mkdirs() }
 
-        val downloadedFiles = ArrayList<File>()
         val total = imageUrls.size
+        val completedCount = AtomicInteger(0)
+        val semaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
+        val batchTimestamp = System.currentTimeMillis()
 
         ToastUtil.makeToastSuspend(
             appContext.getString(R.string.downloading_images, 1, total)
         )
 
-        imageUrls.forEachIndexed { index, url ->
-            try {
-                val extension = detectExtension(url)
-                val fileName = "img_${System.currentTimeMillis()}_${index + 1}$extension"
-                val destFile = File(targetFolder, fileName)
+        val downloadedFiles = coroutineScope {
+            imageUrls.mapIndexed { index, url ->
+                async {
+                    semaphore.withPermit {
+                        var savedFile: File? = null
+                        try {
+                            val extension = detectExtension(url)
+                            val fileName = "img_${batchTimestamp}_${index + 1}$extension"
+                            val destFile = File(targetFolder, fileName)
+                            val referer = resolveReferer(url, pageUrl)
 
-                val request = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-                    .header("Referer", url)
-                    .build()
+                            val request = Request.Builder()
+                                .url(url)
+                                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+                                .header("Referer", referer)
+                                .build()
 
-                client.newCall(request).execute().use { response ->
-                    if (response.isSuccessful) {
-                        response.body?.byteStream()?.use { input ->
-                            FileOutputStream(destFile).use { output ->
-                                input.copyTo(output)
+                            client.newCall(request).execute().use { response ->
+                                if (response.isSuccessful) {
+                                    response.body?.byteStream()?.use { input ->
+                                        FileOutputStream(destFile).use { output ->
+                                            input.copyTo(output)
+                                        }
+                                    }
+                                    savedFile = destFile
+                                    MediaScannerConnection.scanFile(
+                                        appContext,
+                                        arrayOf(destFile.absolutePath),
+                                        null,
+                                        null
+                                    )
+                                } else {
+                                    Log.w(TAG, "Failed to download image: $url HTTP ${response.code}")
+                                }
                             }
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Error downloading image: $url", e)
+                        } finally {
+                            val current = completedCount.incrementAndGet()
+                            onProgress?.invoke(current, total)
                         }
-                        downloadedFiles.add(destFile)
-                        // Scan into gallery
-                        MediaScannerConnection.scanFile(
-                            appContext,
-                            arrayOf(destFile.absolutePath),
-                            null,
-                            null
-                        )
-                    } else {
-                        Log.w(TAG, "Failed to download image: $url HTTP ${response.code}")
+                        savedFile
                     }
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error downloading image: $url", e)
-            }
-
-            onProgress?.invoke(index + 1, total)
+            }.awaitAll().filterNotNull()
         }
 
         if (downloadedFiles.isNotEmpty()) {

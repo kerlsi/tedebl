@@ -2,18 +2,17 @@ package com.junkfood.seal.util
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.webkit.JavascriptInterface
+import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import java.util.Locale
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONArray
 
 object ImageSniffer {
 
@@ -183,6 +182,21 @@ object ImageSniffer {
     }
 
     /**
+     * Coroutine suspend wrapper for [sniffImages].
+     */
+    suspend fun sniffImagesSuspend(
+        context: Context,
+        pageUrl: String,
+        timeoutMs: Long = 12000L,
+    ): List<String> = suspendCancellableCoroutine { continuation ->
+        sniffImages(context = context, pageUrl = pageUrl, timeoutMs = timeoutMs) { images ->
+            if (continuation.isActive) {
+                continuation.resume(images)
+            }
+        }
+    }
+
+    /**
      * Executes headless/background WebView extraction on MainThread to collect high-res images from a web page.
      */
     @SuppressLint("SetJavaScriptEnabled")
@@ -192,13 +206,16 @@ object ImageSniffer {
         timeoutMs: Long = 12000L,
         onResult: (List<String>) -> Unit,
     ) {
-        Handler(Looper.getMainLooper()).post {
+        val mainHandler = Handler(Looper.getMainLooper())
+        mainHandler.post {
             var webView: WebView? = null
             var hasCallbackFired = false
+            var evaluateRunnable: Runnable? = null
 
             fun finishWithImages(rawList: List<String>) {
                 if (hasCallbackFired) return
                 hasCallbackFired = true
+                evaluateRunnable?.let { mainHandler.removeCallbacks(it) }
 
                 val cleanedList = rawList
                     .asSequence()
@@ -221,6 +238,8 @@ object ImageSniffer {
 
             try {
                 webView = WebView(context.applicationContext).apply {
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.loadsImagesAutomatically = false // Save bandwidth
@@ -231,11 +250,12 @@ object ImageSniffer {
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
-                            // Evaluate JS extractor after delay for dynamic SPA hydration
-                            Handler(Looper.getMainLooper()).postDelayed({
+                            if (url == "about:blank") return
+                            // Debounce across redirect hops and wait for SPA hydration
+                            evaluateRunnable?.let { mainHandler.removeCallbacks(it) }
+                            val runnable = Runnable {
                                 view?.evaluateJavascript(JS_EXTRACTOR_SCRIPT) { value ->
                                     try {
-                                        // value is a JSON string of array or stringified JSON
                                         val cleanValue = if (value != null && value.startsWith("\"") && value.endsWith("\"")) {
                                             org.json.JSONTokener(value).nextValue().toString()
                                         } else {
@@ -252,14 +272,16 @@ object ImageSniffer {
                                         finishWithImages(emptyList())
                                     }
                                 }
-                            }, 1200)
+                            }
+                            evaluateRunnable = runnable
+                            mainHandler.postDelayed(runnable, 1400)
                         }
                     }
                     loadUrl(pageUrl)
                 }
 
                 // Safety timeout
-                Handler(Looper.getMainLooper()).postDelayed({
+                mainHandler.postDelayed({
                     if (!hasCallbackFired) {
                         Log.w(TAG, "WebView sniffing timed out for $pageUrl")
                         finishWithImages(emptyList())
