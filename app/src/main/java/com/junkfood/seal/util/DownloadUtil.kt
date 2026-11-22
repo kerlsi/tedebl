@@ -92,7 +92,9 @@ object DownloadUtil {
             ToastUtil.makeToastSuspend(context.getString(R.string.fetching_playlist_info))
             val request = YoutubeDLRequest(playlistURL)
             with(request) {
-                //            addOption("--compat-options", "no-youtube-unavailable-videos")
+                if (isYouTubeUrl(playlistURL)) {
+                    addOption("--compat-options", "no-youtube-unavailable-videos")
+                }
                 addOption("--flat-playlist")
                 addOption("--dump-single-json")
                 addOption("-o", BASENAME)
@@ -103,7 +105,7 @@ object DownloadUtil {
                         addOption("-x")
                     }
                     applyFormatSorter(this, toFormatSorter())
-                    if (proxy) {
+                    if (proxy && !NetworkMirrorUtil.isDomesticHost(playlistURL)) {
                         enableProxy(proxyUrl)
                     }
                     if (forceIpv4) {
@@ -146,6 +148,9 @@ object DownloadUtil {
         with(preferences) {
             val request =
                 YoutubeDLRequest(url).apply {
+                    if (isYouTubeUrl(url)) {
+                        addOption("--compat-options", "no-youtube-unavailable-videos")
+                    }
                     addOption("-o", BASENAME)
                     if (restrictFilenames) {
                         addOption("--restrict-filenames")
@@ -157,7 +162,7 @@ object DownloadUtil {
                     if (cookies) {
                         enableCookies(userAgentString)
                     }
-                    if (proxy) {
+                    if (proxy && !NetworkMirrorUtil.isDomesticHost(url)) {
                         enableProxy(proxyUrl)
                     }
                     if (forceIpv4) {
@@ -365,8 +370,23 @@ object DownloadUtil {
             }
         }
 
-    private fun YoutubeDLRequest.enableProxy(proxyUrl: String): YoutubeDLRequest =
-        this.addOption("--proxy", proxyUrl)
+    private fun YoutubeDLRequest.enableProxy(
+        proxyUrl: String,
+        targetUrl: String? = null,
+    ): YoutubeDLRequest {
+        if (proxyUrl.isNotEmpty()) {
+            if (targetUrl.isNullOrEmpty() || !NetworkMirrorUtil.isDomesticHost(targetUrl)) {
+                this.addOption("--proxy", proxyUrl)
+            }
+        }
+        return this
+    }
+
+    fun isYouTubeUrl(url: String): Boolean {
+        if (url.isBlank()) return false
+        val lower = url.lowercase(Locale.ROOT)
+        return lower.contains("youtube.com") || lower.contains("youtu.be")
+    }
 
     private fun YoutubeDLRequest.useDownloadArchive(): YoutubeDLRequest =
         this.addOption("--download-archive", context.getArchiveFile().absolutePath)
@@ -691,7 +711,7 @@ object DownloadUtil {
                     if (restrictFilenames) {
                         addOption("--restrict-filenames")
                     }
-                    if (proxy) {
+                    if (proxy && !NetworkMirrorUtil.isDomesticHost(url)) {
                         enableProxy(proxyUrl)
                     }
                     if (forceIpv4) {
@@ -718,13 +738,15 @@ object DownloadUtil {
                         addOption("-r", "${maxDownloadRate}K")
                     }
 
+                    if (isYouTubeUrl(url)) {
+                        addOption("--compat-options", "no-youtube-unavailable-videos")
+                    }
+
                     if (playlistItem != 0 && downloadPlaylist) {
                         addOption("--playlist-items", playlistItem)
                         if (subdirectoryPlaylistTitle && !videoInfo.playlist.isNullOrEmpty()) {
                             outputBuilder.append(PLAYLIST_TITLE_SUBDIRECTORY_PREFIX)
                         }
-                        //                    addOption("--compat-options",
-                        // "no-youtube-unavailable-videos")
                     } else {
                         addOption("--no-playlist")
                     }
@@ -904,6 +926,15 @@ object DownloadUtil {
                     if (cookies) {
                         enableCookies(userAgentString)
                     }
+                    val isDomestic =
+                        NetworkMirrorUtil.isDomesticHost(urlString) ||
+                            (urlList.isNotEmpty() && urlList.all { NetworkMirrorUtil.isDomesticHost(it) })
+                    if (proxy && !isDomestic) {
+                        enableProxy(proxyUrl)
+                    }
+                    if (urlList.any { isYouTubeUrl(it) } && !template.template.contains("--compat-options")) {
+                        addOption("--compat-options", "no-youtube-unavailable-videos")
+                    }
                 }
             }
 
@@ -944,6 +975,15 @@ object DownloadUtil {
                     )
                     if (cookies) {
                         enableCookies(userAgentString)
+                    }
+                    val isDomestic =
+                        NetworkMirrorUtil.isDomesticHost(url) ||
+                            (urlList.isNotEmpty() && urlList.all { NetworkMirrorUtil.isDomesticHost(it) })
+                    if (proxy && !isDomestic) {
+                        enableProxy(proxyUrl)
+                    }
+                    if (urlList.any { isYouTubeUrl(it) } && !template.template.contains("--compat-options")) {
+                        addOption("--compat-options", "no-youtube-unavailable-videos")
                     }
                 }
 

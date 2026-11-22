@@ -9,7 +9,7 @@
     <string name="extract_audio_summary">下载并保存音频，而非视频</string>
     <string name="create_thumbnail_summary">以文件形式保存视频封面</string>
     <string name="yt_dlp_up_to_date">yt-dlp 已更新到最新版本</string>
-    <string name="yt_dlp_update_fail">更新 yt-dlp 失败，请检查与GitHub的连接</string>
+    <string name="yt_dlp_update_fail">更新 yt-dlp 失败，请检查与 GitHub 的连接</string>
     <string name="fetching_info">正在获取视频信息…</string>
     <string name="permission_denied">未取得相关权限</string>
     <string name="download_error_msg">下载视频时发生错误</string>
@@ -25,7 +25,7 @@
     <string name="download">下载</string>
     <string name="url_empty">视频链接不能为空</string>
     <string name="ytdlp_version">下载组件版本</string>
-    <string name="ytdlp_update">点此更新yt-dlp</string>
+    <string name="ytdlp_update">点此更新 yt-dlp</string>
     <string name="ytdlp_update_action">更新 yt-dlp</string>
     <string name="delete_info">从下载记录移除</string>
     <string name="delete_info_msg">从下载记录中永久移除 “%1$s” 吗？</string>
@@ -319,7 +319,7 @@
     <string name="custom_command_directory">自定义命令目录</string>
     <string name="disabled">已禁用</string>
     <string name="folder_picker">目录选择</string>
-    <string name="custom_command_directory_desc">制定自定义命令模式下要使用的下载路径</string>
+    <string name="custom_command_directory_desc">指定自定义命令模式下要使用的下载路径</string>
     <string name="prefer_compatibility_desc">优先下载 MP4(H.264) 格式的视频以分享到其他应用</string>
     <string name="prefer_quality_desc">优先下载 AV1、VP9 或 H.265 编码的视频以在兼容的应用中播放</string>
     <string name="download_type">下载类型</string>
@@ -332,7 +332,7 @@
     <plurals name="item_count">
         <item quantity="other">%d 个项目</item>
     </plurals>
-    <string name="remove_multiple_templates_msg">要从命令模板中移除 %1$s吗？</string>
+    <string name="remove_multiple_templates_msg">要从命令模板中移除 %1$s 吗？</string>
     <string name="refresh_cookies_desc">点击打开网页以刷新 cookies：</string>
     <string name="ua_header">用户代理</string>
     <string name="export_to_file">导出到文件</string>
@@ -395,7 +395,7 @@
     <string name="clipboard">剪贴板</string>
     <string name="import_from">导入位置</string>
     <string name="import_download_history">导入下载历史记录？</string>
-    <string name="import_download_history_msg">已下载的文件不会被导入 您需要手动重新下载它们</string>
+    <string name="import_download_history_msg">已下载的文件不会被导入，您需要手动重新下载它们</string>
     <string name="download_history">下载历史</string>
     <string name="download_history_imported">已将 %1$s 导入下载历史记录</string>
     <string name="redownload">重新下载</string>
@@ -440,4 +440,21 @@
     <string name="saved_urls">保存的链接</string>
     <string name="add_new_url">添加新链接</string>
     <string name="add_to">添加到 %1$s</string>
+    <string name="embed_thumbnail">嵌入封面</string>
+    <string name="embed_thumbnail_desc">将封面内嵌至视频中</string>
+    <string name="cookies_file_name">cookies.txt</string>
+    <string name="aria2">Aria2</string>
+    <string name="sponsorblock">SponsorBlock</string>
+    <string name="mirror_settings">镜像加速设置</string>
+    <string name="mirror_settings_desc">使用国内 GitHub 镜像加速拉取 yt-dlp 组件</string>
+    <string name="split_proxy">智能分流代理</string>
+    <string name="split_proxy_desc">国内平台（如 Bilibili、抖音等）绕过代理使用直连加速</string>
+    <string name="quickjs_runtime">JavaScript 运行时</string>
+    <string name="quickjs_runtime_desc">集成 QuickJS 解决 YouTube 加密签名与人机验证</string>
+    <string name="error_bot_verification">触发防机器人验证，请配置 PO Token 或导入 Cookies</string>
+    <string name="error_forbidden_403">服务器拒绝访问 (403)，请检查代理或更新组件</string>
+    <string name="error_timeout">网络连接超时，请检查网络或代理配置</string>
+    <string name="error_private_video">该视频为私享视频或已被设为私有，需要授权访问</string>
+    <string name="error_connection_refused">网络连接被拒绝，请检查网络或代理服务</string>
+    <string name="error_no_space">设备存储空间不足，请清理空间后再试</string>
 </resources>

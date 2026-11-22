@@ -14,8 +14,12 @@ import com.junkfood.seal.util.PreferenceUtil.getInt
 import com.junkfood.seal.util.PreferenceUtil.updateLong
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.regex.Pattern
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
@@ -55,24 +59,131 @@ object UpdateUtil {
 
     suspend fun updateYtDlp(): YoutubeDL.UpdateStatus? =
         withContext(Dispatchers.IO) {
-            val channel =
+            val primaryChannel =
                 when (YT_DLP_UPDATE_CHANNEL.getInt()) {
                     YT_DLP_NIGHTLY -> YoutubeDL.UpdateChannel.NIGHTLY
                     else -> YoutubeDL.UpdateChannel.STABLE
                 }
 
-            YoutubeDL.getInstance()
-                .updateYoutubeDL(appContext = context, updateChannel = channel)
-                .also {
-                    if (it == YoutubeDL.UpdateStatus.DONE) {
-                        YoutubeDL.getInstance().version(context)?.let {
-                            PreferenceUtil.encodeString(YT_DLP_VERSION, it)
-                        }
+            var status: YoutubeDL.UpdateStatus? = null
+            var lastError: Throwable? = null
+
+            try {
+                Log.d(TAG, "Starting yt-dlp component update on channel: $primaryChannel")
+                status =
+                    YoutubeDL.getInstance()
+                        .updateYoutubeDL(appContext = context, updateChannel = primaryChannel)
+            } catch (e: Throwable) {
+                lastError = e
+                Log.w(
+                    TAG,
+                    "Primary yt-dlp update attempt failed on channel $primaryChannel: ${e.message}",
+                    e,
+                )
+
+                // Fallback 1: If NIGHTLY channel update failed, fallback to STABLE channel
+                if (primaryChannel == YoutubeDL.UpdateChannel.NIGHTLY) {
+                    try {
+                        Log.i(TAG, "Attempting fallback yt-dlp update to STABLE channel...")
+                        status =
+                            YoutubeDL.getInstance()
+                                .updateYoutubeDL(
+                                    appContext = context,
+                                    updateChannel = YoutubeDL.UpdateChannel.STABLE,
+                                )
+                        lastError = null
+                        Log.i(TAG, "Fallback to STABLE channel succeeded!")
+                    } catch (fallbackError: Throwable) {
+                        lastError = fallbackError
+                        Log.e(
+                            TAG,
+                            "Fallback to STABLE channel also failed: ${fallbackError.message}",
+                            fallbackError,
+                        )
                     }
-                    val now = System.currentTimeMillis()
-                    YT_DLP_UPDATE_TIME.updateLong(now)
                 }
+
+                // Fallback 2: Retry once if encountered transient network timeout or connection reset
+                if (lastError != null && isTransientNetworkError(lastError)) {
+                    try {
+                        Log.i(TAG, "Transient network timeout/error detected, retrying update after 1500ms...")
+                        delay(1500)
+                        status =
+                            YoutubeDL.getInstance()
+                                .updateYoutubeDL(
+                                    appContext = context,
+                                    updateChannel = YoutubeDL.UpdateChannel.STABLE,
+                                )
+                        lastError = null
+                        Log.i(TAG, "Retry update attempt succeeded!")
+                    } catch (retryError: Throwable) {
+                        lastError = retryError
+                        Log.e(TAG, "Retry update attempt also failed: ${retryError.message}", retryError)
+                    }
+                }
+            }
+
+            if (lastError != null) {
+                val diagnosticMessage = categorizeUpdateError(lastError)
+                Log.e(TAG, "yt-dlp update completely failed: $diagnosticMessage", lastError)
+                ToastUtil.makeToastSuspend(diagnosticMessage)
+                throw Exception(diagnosticMessage, lastError)
+            }
+
+            status?.also {
+                if (it == YoutubeDL.UpdateStatus.DONE) {
+                    YoutubeDL.getInstance().version(context)?.let { version ->
+                        PreferenceUtil.encodeString(YT_DLP_VERSION, version)
+                    }
+                }
+                val now = System.currentTimeMillis()
+                YT_DLP_UPDATE_TIME.updateLong(now)
+            }
         }
+
+    private fun isTransientNetworkError(th: Throwable): Boolean {
+        val text = "${th.message} ${th.cause?.message} ${th.javaClass.name}".lowercase()
+        // Never retry automatically if it's GitHub rate limiting (HTTP 403)
+        if (text.contains("rate limit") || text.contains("403")) {
+            return false
+        }
+        return th is SocketTimeoutException ||
+            th is ConnectException ||
+            text.contains("timeout") ||
+            text.contains("timed out") ||
+            text.contains("connection reset")
+    }
+
+    private fun categorizeUpdateError(th: Throwable): String {
+        val message = th.message.orEmpty()
+        val causeMsg = th.cause?.message.orEmpty()
+        val fullText = "$message $causeMsg ${th.javaClass.name}".lowercase()
+
+        return when {
+            fullText.contains("rate limit") ||
+                fullText.contains("403") ||
+                fullText.contains("api rate limit") -> {
+                "GitHub API 速率限制 (Rate limit exceeded)，请稍后重试或配置代理"
+            }
+            fullText.contains("timeout") ||
+                fullText.contains("timed out") ||
+                th is SocketTimeoutException -> {
+                "网络连接超时 (Network timeout)，请检查网络连接或配置代理"
+            }
+            fullText.contains("unable to resolve host") ||
+                fullText.contains("unknownhost") ||
+                fullText.contains("connection refused") ||
+                fullText.contains("network is unreachable") ||
+                fullText.contains("connectexception") ||
+                th is UnknownHostException ||
+                th is ConnectException -> {
+                "网络连接失败 (Network error)，请检查网络连接或配置代理"
+            }
+            else -> {
+                "yt-dlp 组件更新失败: ${th.localizedMessage ?: th.message ?: "未知错误"}"
+            }
+        }
+    }
 
     private fun getLatestRelease(): Release =
         client.newCall(requestForReleases).execute().body.use {
