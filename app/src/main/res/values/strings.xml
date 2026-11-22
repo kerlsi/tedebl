@@ -450,4 +450,10 @@
         <item quantity="one">%d audio</item>
         <item quantity="other">%d audios</item>
     </plurals>
+    <string name="sniff_images">Sniff Web Images</string>
+    <string name="sniffing_images">Sniffing high-res images from webpage…</string>
+    <string name="sniff_images_found">Found %1$d high-resolution images</string>
+    <string name="sniff_images_not_found">No valid images found on this page</string>
+    <string name="downloading_images">Downloading images (%1$d/%2$d)…</string>
+    <string name="images_download_success">Successfully saved %1$d images to gallery</string>
 </resources>

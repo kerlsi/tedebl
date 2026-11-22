@@ -457,4 +457,10 @@
     <string name="error_private_video">该视频为私享视频或已被设为私有，需要授权访问</string>
     <string name="error_connection_refused">网络连接被拒绝，请检查网络或代理服务</string>
     <string name="error_no_space">设备存储空间不足，请清理空间后再试</string>
+    <string name="sniff_images">嗅探网页图片</string>
+    <string name="sniffing_images">正在嗅探网页无水印图片…</string>
+    <string name="sniff_images_found">成功嗅探到 %1$d 张高清图片</string>
+    <string name="sniff_images_not_found">未在该页面嗅探到有效图片</string>
+    <string name="downloading_images">正在下载图片 (%1$d/%2$d)…</string>
+    <string name="images_download_success">成功保存 %1$d 张图片至相册</string>
 </resources>
