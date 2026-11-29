@@ -21,28 +21,45 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Android SDK & Licenses
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using Android SDK at: $SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          if [ -z "$SDKMANAGER" ] && [ -x "$SDK_ROOT/tools/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/tools/bin/sdkmanager"
+          fi
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "platforms;android-34" "build-tools;35.0.0" "platform-tools"
+          else
+            echo "sdkmanager not found under $SDK_ROOT; relying on preinstalled SDK packages"
+          fi
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Build Release APK (R8 Optimized)
-        run: ./gradlew assembleGenericRelease --stacktrace
+        run: ./gradlew assembleGenericRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" --stacktrace
 
       - name: Upload Release APKs
         uses: actions/upload-artifact@v4
         with:
           name: Seal-Release-APKs
           path: app/build/outputs/apk/generic/release/*.apk
+          if-no-files-found: error
           retention-days: 30
 
       - name: Build Debug APK
-        run: ./gradlew assembleGenericDebug --stacktrace
+        run: ./gradlew assembleGenericDebug --no-daemon -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" --stacktrace
 
       - name: Upload Debug APKs
         uses: actions/upload-artifact@v4
         with:
           name: Seal-Debug-APKs
           path: app/build/outputs/apk/generic/debug/*.apk
+          if-no-files-found: error
           retention-days: 30
