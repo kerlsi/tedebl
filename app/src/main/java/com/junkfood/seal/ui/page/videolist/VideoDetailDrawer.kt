@@ -65,7 +65,7 @@ fun VideoDetailDrawer(
     val view = LocalView.current
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
-    BackHandler(sheetState.targetValue == ModalBottomSheetValue.Expanded) { onDismissRequest() }
+    BackHandler(sheetState.isVisible) { onDismissRequest() }
 
     val onReDownload =
         remember(info) {
@@ -99,12 +99,17 @@ fun VideoDetailDrawer(
             onOpenLink = {
                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                 onDismissRequest()
-                uriHandler.openUri(videoUrl)
+                runCatching { uriHandler.openUri(videoUrl) }
             },
             onShareFile = {
                 view.slightHapticFeedback()
-                FileUtil.createIntentForSharingFile(videoPath)?.runCatching {
-                    context.startActivity(Intent.createChooser(this, shareTitle))
+                val intent = FileUtil.createIntentForSharingFile(videoPath)
+                if (intent != null) {
+                    runCatching {
+                        context.startActivity(Intent.createChooser(intent, shareTitle))
+                    }.onFailure { ToastUtil.makeToast(R.string.file_unavailable) }
+                } else {
+                    ToastUtil.makeToast(R.string.file_unavailable)
                 }
             },
         )

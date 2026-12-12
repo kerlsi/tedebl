@@ -1024,7 +1024,7 @@ object DownloadUtil {
         }
     }
 
-    private fun checkIfAv1HardwareAccelerated(): Boolean {
+    internal fun checkIfAv1HardwareAccelerated(): Boolean {
         if (PreferenceUtil.containsKey(AV1_HARDWARE_ACCELERATED)) {
             return AV1_HARDWARE_ACCELERATED.getBoolean()
         } else {

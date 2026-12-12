@@ -12,10 +12,13 @@ import com.junkfood.seal.database.objects.DownloadedVideoInfo
 import com.junkfood.seal.util.DatabaseUtil
 import com.junkfood.seal.util.FileUtil.getFileSize
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -34,33 +37,48 @@ class VideoListViewModel : ViewModel() {
     private val _mediaInfoFlow = DatabaseUtil.getDownloadHistoryFlow()
 
     val videoListFlow: Flow<List<DownloadedVideoInfo>> =
-        _mediaInfoFlow.map { it.reversed().sortedBy { info -> info.filterByType() } }
+        _mediaInfoFlow
+            .map { it.reversed().sortedBy { info -> info.filterByType() } }
+            .flowOn(Dispatchers.Default)
+
+    @OptIn(FlowPreview::class)
+    private val debouncedSearchStateFlow =
+        stateFlow
+            .map { it.isSearching to it.searchText }
+            .distinctUntilChanged()
+            .debounce { (isSearching, searchText) ->
+                if (isSearching && searchText.isNotEmpty()) 150L else 0L
+            }
 
     val searchedVideoListFlow =
-        videoListFlow.combine(stateFlow) { list, state ->
-            if (!state.isSearching || state.searchText.isBlank()) list
-            else
-                list.filter {
-                    state.searchText.let { text ->
+        videoListFlow
+            .combine(debouncedSearchStateFlow) { list, (isSearching, searchText) ->
+                if (!isSearching || searchText.isBlank()) list
+                else
+                    list.filter {
                         with(it) {
-                            videoTitle.contains(text, ignoreCase = true) ||
-                                videoAuthor.contains(text, ignoreCase = true) ||
-                                extractor.contains(text, ignoreCase = true) ||
-                                videoPath.contains(text, ignoreCase = true)
+                            videoTitle.contains(searchText, ignoreCase = true) ||
+                                videoAuthor.contains(searchText, ignoreCase = true) ||
+                                extractor.contains(searchText, ignoreCase = true) ||
+                                videoPath.contains(searchText, ignoreCase = true)
                         }
                     }
-                }
-        }
+            }
+            .flowOn(Dispatchers.Default)
 
-    val filterSetFlow =
-        searchedVideoListFlow.map { infoList ->
-            mutableSetOf<String>().apply { infoList.forEach { this.add(it.extractor) } }
-        }
+    val filterSetFlow: Flow<Set<String>> =
+        searchedVideoListFlow
+            .map { infoList ->
+                LinkedHashSet<String>(infoList.size).apply {
+                    infoList.forEach { add(it.extractor) }
+                } as Set<String>
+            }
+            .flowOn(Dispatchers.Default)
 
     val fileSizeMapFlow =
-        videoListFlow.flowOn(Dispatchers.IO).map { list ->
-            list.associate { it.id to it.videoPath.getFileSize() }
-        }
+        videoListFlow
+            .map { list -> list.associate { it.id to it.videoPath.getFileSize() } }
+            .flowOn(Dispatchers.IO)
 
     fun clickVideoFilter() {
         if (mutableStateFlow.value.videoFilter)

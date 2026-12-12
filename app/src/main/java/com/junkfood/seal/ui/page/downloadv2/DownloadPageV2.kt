@@ -70,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -120,6 +121,7 @@ import com.junkfood.seal.util.DownloadUtil
 import com.junkfood.seal.util.FileUtil
 import com.junkfood.seal.util.getErrorReport
 import com.junkfood.seal.util.makeToast
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -231,20 +233,29 @@ fun DownloadPageV2(
                 context.makeToast(R.string.link_copied)
             }
             is UiAction.OpenFile -> {
-                action.filePath?.let {
-                    FileUtil.openFile(path = it) { context.makeToast(R.string.file_unavailable) }
+                val path = action.filePath
+                if (path != null) {
+                    FileUtil.openFile(path = path) { context.makeToast(R.string.file_unavailable) }
+                } else {
+                    context.makeToast(R.string.file_unavailable)
                 }
             }
             is UiAction.OpenThumbnailURL -> {
-                uriHandler.openUri(action.url)
+                runCatching { uriHandler.openUri(action.url) }
             }
             is UiAction.OpenVideoURL -> {
-                uriHandler.openUri(action.url)
+                runCatching { uriHandler.openUri(action.url) }
             }
             is UiAction.ShareFile -> {
                 val shareTitle = context.getString(R.string.share)
-                FileUtil.createIntentForSharingFile(action.filePath)?.let {
-                    context.startActivity(Intent.createChooser(it, shareTitle))
+                val shareIntent = FileUtil.createIntentForSharingFile(action.filePath)
+                if (shareIntent != null) {
+                    runCatching {
+                            context.startActivity(Intent.createChooser(shareIntent, shareTitle))
+                        }
+                        .onFailure { context.makeToast(R.string.file_unavailable) }
+                } else {
+                    context.makeToast(R.string.file_unavailable)
                 }
             }
         }
@@ -263,18 +274,25 @@ fun DownloadPageV2(
 
     LaunchedEffect(sheetValue) {
         if (sheetValue == DownloadDialogViewModel.SheetValue.Expanded) {
+            val wasAlreadyShown = showDialog
             showDialog = true
-        } else {
-            launch { sheetState.hide() }.invokeOnCompletion { showDialog = false }
+            if (wasAlreadyShown) {
+                sheetState.show()
+            }
+        } else if (showDialog) {
+            sheetState.hide()
+            showDialog = false
         }
     }
+
+    val config = remember(showDialog) { Config() }
 
     if (showDialog) {
 
         DownloadDialog(
             state = state,
             sheetState = sheetState,
-            config = Config(),
+            config = config,
             preferences = preferences,
             onPreferencesUpdate = { preferences = it },
             onActionPost = { dialogViewModel.postAction(it) },
@@ -322,12 +340,16 @@ fun DownloadPageImplV2(
     onActionPost: (Task, UiAction) -> Unit,
 ) {
     var activeFilter by remember { mutableStateOf(Filter.All) }
-    val filteredMap by
+    val filteredList by
         remember(activeFilter) {
-            derivedStateOf { taskDownloadStateMap.filter { activeFilter.predict(it.toPair()) } }
+            derivedStateOf {
+                taskDownloadStateMap
+                    .filter { activeFilter.predict(it.toPair()) }
+                    .toList()
+                    .sortedBy { (_, state) -> state.downloadState }
+            }
         }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     var selectedTask by remember { mutableStateOf<Task?>(null) }
@@ -335,16 +357,16 @@ fun DownloadPageImplV2(
 
     fun showActionSheet(task: Task) {
         view.slightHapticFeedback()
-        scope.launch {
-            selectedTask = task
-            delay(50)
-            sheetState.show()
+        val wasAlreadyOpen = selectedTask != null
+        selectedTask = task
+        if (wasAlreadyOpen) {
+            scope.launch { sheetState.show() }
         }
     }
 
     LaunchedEffect(selectedTask, taskDownloadStateMap.size) {
-        if (!taskDownloadStateMap.contains(selectedTask)) {
-            selectedTask == null
+        if (selectedTask != null && !taskDownloadStateMap.contains(selectedTask)) {
+            selectedTask = null
         }
     }
 
@@ -360,29 +382,44 @@ fun DownloadPageImplV2(
                 if (windowWidthSizeClass != WindowWidthSizeClass.Compact) 0f
                 else HeaderSpacingDp.dp.toPx()
             }
-        var headerOffset by remember { mutableFloatStateOf(spacerHeight) }
+        var headerOffset by remember(spacerHeight) { mutableFloatStateOf(spacerHeight) }
         var isGridView by rememberSaveable { mutableStateOf(true) }
+        val decaySpec = rememberSplineBasedDecay<Float>()
+        val nestedScrollConnection =
+            remember(spacerHeight, decaySpec) {
+                TopBarNestedScrollConnection(
+                    maxOffset = spacerHeight,
+                    flingAnimationSpec = decaySpec,
+                    offset = { headerOffset },
+                    onOffsetUpdate = { headerOffset = it },
+                )
+            }
+        val showDivider by
+            remember(spacerHeight) {
+                derivedStateOf { headerOffset <= 0.1f && spacerHeight > 0f }
+            }
 
         Column(
             modifier =
                 Modifier.fillMaxSize()
                     .then(
                         if (windowWidthSizeClass != WindowWidthSizeClass.Compact) Modifier
-                        else
-                            Modifier.nestedScroll(
-                                connection =
-                                    TopBarNestedScrollConnection(
-                                        maxOffset = spacerHeight,
-                                        flingAnimationSpec = rememberSplineBasedDecay(),
-                                        offset = { headerOffset },
-                                        onOffsetUpdate = { headerOffset = it },
-                                    )
-                            )
+                        else Modifier.nestedScroll(connection = nestedScrollConnection)
                     )
         ) {
             CompositionLocalProvider(LocalOverscrollFactory provides null) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Spacer(Modifier.height(with(LocalDensity.current) { headerOffset.toDp() }))
+                    Box(
+                        modifier =
+                            Modifier.fillMaxWidth().layout { measurable, constraints ->
+                                val heightPx = headerOffset.roundToInt().coerceAtLeast(0)
+                                val placeable =
+                                    measurable.measure(
+                                        constraints.copy(minHeight = heightPx, maxHeight = heightPx)
+                                    )
+                                layout(placeable.width, heightPx) { placeable.place(0, 0) }
+                            }
+                    )
                     Header(onMenuOpen = onMenuOpen, modifier = Modifier.padding(horizontal = 16.dp))
                     SelectionGroupRow(
                         modifier =
@@ -420,7 +457,7 @@ fun DownloadPageImplV2(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    if (headerOffset <= 0.1f && spacerHeight > 0f) {
+                    if (showDivider) {
                         HorizontalDivider(thickness = Dp.Hairline)
                     }
                 }
@@ -434,29 +471,26 @@ fun DownloadPageImplV2(
                             PaddingValues(start = 20.dp, end = 20.dp, bottom = 80.dp),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
-                    if (filteredMap.isNotEmpty()) {
+                    if (filteredList.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             val videoCount =
-                                filteredMap.count {
-                                    !it.value.viewState.videoFormats.isNullOrEmpty()
+                                filteredList.count {
+                                    !it.second.viewState.videoFormats.isNullOrEmpty()
                                 }
                             SubHeader(
                                 modifier = Modifier,
                                 videoCount = videoCount,
-                                audioCount = filteredMap.size - videoCount,
+                                audioCount = filteredList.size - videoCount,
                                 isGridView = isGridView,
                                 onToggleView = { isGridView = !isGridView },
-                                onShowMenu = { context.makeToast("Not implemented yet!") },
+                                onShowMenu = null,
                             )
                         }
                     }
 
                     if (isGridView) {
-                        items(
-                            items =
-                                filteredMap.toList().sortedBy { (_, state) -> state.downloadState },
-                            key = { (task, _) -> task.id },
-                        ) { (task, state) ->
+                        items(items = filteredList, key = { (task, _) -> task.id }) { (task, state)
+                            ->
                             with(state.viewState) {
                                 VideoCardV2(
                                     modifier = Modifier.padding(bottom = 20.dp).padding(),
@@ -481,8 +515,7 @@ fun DownloadPageImplV2(
                         }
                     } else {
                         items(
-                            items =
-                                filteredMap.toList().sortedBy { (_, state) -> state.downloadState },
+                            items = filteredList,
                             key = { (task, _) -> task.id },
                             span = { GridItemSpan(maxLineSpan) },
                         ) { (task, state) ->
@@ -502,7 +535,7 @@ fun DownloadPageImplV2(
                 }
             }
         }
-        if (filteredMap.isEmpty()) {
+        if (filteredList.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize()) {
                 DownloadQueuePlaceholder(
                     modifier =
@@ -511,25 +544,31 @@ fun DownloadPageImplV2(
             }
         }
     }
-    if (selectedTask != null) {
-        val task = selectedTask!!
-        val (downloadState, _, viewState) = taskDownloadStateMap[task] ?: return
-        SealModalBottomSheet(
-            sheetState = sheetState,
-            contentPadding = PaddingValues(),
-            onDismissRequest = {
-                scope.launch { sheetState.hide() }.invokeOnCompletion { selectedTask = null }
-            },
-        ) {
-            SheetContent(
-                task = task,
-                downloadState = downloadState,
-                viewState = viewState,
-                onDismissRequest = {
-                    scope.launch { sheetState.hide() }.invokeOnCompletion { selectedTask = null }
-                },
-                onActionPost = onActionPost,
-            )
+    selectedTask?.let { task ->
+        val taskState = taskDownloadStateMap[task]
+        if (taskState != null) {
+            val (downloadState, _, viewState) = taskState
+            val dismissSheet: () -> Unit = {
+                scope.launch {
+                    sheetState.hide()
+                    if (selectedTask == task) {
+                        selectedTask = null
+                    }
+                }
+            }
+            SealModalBottomSheet(
+                sheetState = sheetState,
+                contentPadding = PaddingValues(),
+                onDismissRequest = dismissSheet,
+            ) {
+                SheetContent(
+                    task = task,
+                    downloadState = downloadState,
+                    viewState = viewState,
+                    onDismissRequest = dismissSheet,
+                    onActionPost = onActionPost,
+                )
+            }
         }
     }
 }
@@ -668,7 +707,7 @@ fun SubHeader(
     audioCount: Int = 0,
     isGridView: Boolean = true,
     onToggleView: () -> Unit,
-    onShowMenu: () -> Unit,
+    onShowMenu: (() -> Unit)? = null,
 ) {
     val text = buildString {
         if (videoCount > 0) {
@@ -709,18 +748,20 @@ fun SubHeader(
             )
         }
 
-        Spacer(Modifier.width(4.dp))
+        if (onShowMenu != null) {
+            Spacer(Modifier.width(4.dp))
 
-        FilledIconButton(
-            onClick = onShowMenu,
-            modifier = Modifier.clearAndSetSemantics {}.size(32.dp),
-            colors = IconButtonDefaults.filledIconButtonColors(containerColor = containerColor),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.MoreVert,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
+            FilledIconButton(
+                onClick = onShowMenu,
+                modifier = Modifier.clearAndSetSemantics {}.size(32.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = containerColor),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.MoreVert,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }

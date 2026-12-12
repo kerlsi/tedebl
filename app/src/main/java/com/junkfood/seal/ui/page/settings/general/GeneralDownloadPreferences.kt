@@ -1,7 +1,12 @@
 package com.junkfood.seal.ui.page.settings.general
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -138,6 +143,10 @@ fun GeneralDownloadPreferences(onNavigateBack: () -> Unit, navigateToTemplate: (
                 else isNotificationPermissionGranted = true
             }
         else null
+    val notificationSettingsLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            isNotificationPermissionGranted = NotificationUtil.areNotificationsEnabled()
+        }
 
     var useDownloadArchive by DOWNLOAD_ARCHIVE.booleanState
     var showClearArchiveDialog by remember { mutableStateOf(false) }
@@ -254,6 +263,35 @@ fun GeneralDownloadPreferences(onNavigateBack: () -> Unit, navigateToTemplate: (
                                 if (downloadNotification) NotificationUtil.cancelAllNotifications()
                                 downloadNotification = !downloadNotification
                                 PreferenceUtil.updateValue(NOTIFICATION, downloadNotification)
+                            } else {
+                                runCatching {
+                                        val intent =
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                                    .apply {
+                                                        putExtra(
+                                                            Settings.EXTRA_APP_PACKAGE,
+                                                            context.packageName,
+                                                        )
+                                                    }
+                                            } else {
+                                                Intent(
+                                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                                                    )
+                                                    .apply {
+                                                        data =
+                                                            Uri.fromParts(
+                                                                "package",
+                                                                context.packageName,
+                                                                null,
+                                                            )
+                                                    }
+                                            }
+                                        notificationSettingsLauncher.launch(intent)
+                                    }
+                                    .onFailure {
+                                        ToastUtil.makeToast(R.string.permission_denied)
+                                    }
                             }
                         },
                     )
@@ -358,8 +396,14 @@ fun GeneralDownloadPreferences(onNavigateBack: () -> Unit, navigateToTemplate: (
                         title = stringResource(id = R.string.download_archive),
                         onClick = {
                             scope.launch(Dispatchers.IO) {
-                                archiveFileContent = context.getArchiveFile().readText()
-                                withContext(Dispatchers.Main) { showClearArchiveDialog = true }
+                                runCatching { context.getArchiveFile().readText() }
+                                    .onSuccess { content ->
+                                        archiveFileContent = content
+                                        withContext(Dispatchers.Main) {
+                                            showClearArchiveDialog = true
+                                        }
+                                    }
+                                    .onFailure { it.printStackTrace() }
                             }
                         },
                         icon = Icons.Outlined.Archive,

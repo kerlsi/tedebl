@@ -76,6 +76,8 @@ import com.junkfood.seal.ui.component.SealDialog
 import com.junkfood.seal.ui.page.downloadv2.configure.DownloadDialogViewModel.Action
 import com.junkfood.seal.ui.theme.ErrorTonalPalettes
 import com.junkfood.seal.util.findURLsFromString
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun InputUrlPage(
@@ -89,9 +91,11 @@ fun InputUrlPage(
     val savedLinks = remember(config) { mutableStateListOf<String>() }
 
     LaunchedEffect(Unit) {
-        clipboardManager.getText()?.let {
+        val clipText = clipboardManager.getText()?.toString()
+        if (!clipText.isNullOrEmpty()) {
+            val urls = withContext(Dispatchers.Default) { findURLsFromString(clipText).toSet() }
             urlList.clear()
-            urlList.addAll(findURLsFromString(it.toString()).toSet())
+            urlList.addAll(urls)
         }
     }
 
@@ -256,8 +260,9 @@ private fun InputUrlPageImpl(
             FilledButtonWithIcon(
                 icon = Icons.AutoMirrored.Outlined.ArrowForward,
                 text = stringResource(R.string.proceed),
+                enabled = url.isNotBlank(),
             ) {
-                onActionPost(Action.ProceedWithURLs(listOf(url)))
+                onActionPost(Action.ProceedWithURLs(listOf(url.trim())))
             }
         }
     }
@@ -459,8 +464,10 @@ private fun SavedUrlDialogImpl(
     onActionPost: (Action) -> Unit,
     onDismissRequest: () -> Unit,
 ) {
-    if (urls.isEmpty()) {
-        onDismissRequest()
+    LaunchedEffect(urls.isEmpty()) {
+        if (urls.isEmpty()) {
+            onDismissRequest()
+        }
     }
     var selectedUrl: String? by remember(urls.size) { mutableStateOf(null) }
     val hapticFeedback = LocalHapticFeedback.current
@@ -477,7 +484,7 @@ private fun SavedUrlDialogImpl(
                 text = stringResource(R.string.proceed),
                 enabled = selectedUrl != null,
             ) {
-                onActionPost(Action.ProceedWithURLs(listOf(selectedUrl!!)))
+                selectedUrl?.let { onActionPost(Action.ProceedWithURLs(listOf(it))) }
             }
         },
         text = {

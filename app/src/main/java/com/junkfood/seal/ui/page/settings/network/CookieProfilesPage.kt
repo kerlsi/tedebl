@@ -290,6 +290,7 @@ fun CookieProfilePage(
             cookiesViewModel = cookiesViewModel,
             navigateToCookieGeneratorPage = {
                 cookiesViewModel.updateCookieProfile()
+                showEditDialog = false
                 navigateToCookieGeneratorPage()
             },
         ) {
@@ -351,15 +352,20 @@ fun CookieGeneratorDialog(
                 )
 
                 TextButtonWithIcon(
-                    onClick = { navigateToCookieGeneratorPage() },
+                    onClick = {
+                        if (url.isNotBlank()) {
+                            navigateToCookieGeneratorPage()
+                        }
+                    },
                     icon = Icons.Outlined.GeneratingTokens,
                     text = stringResource(id = R.string.generate_new_cookies),
+                    enabled = url.isNotBlank(),
                 )
             }
         },
         dismissButton = { DismissButton { onDismissRequest() } },
         confirmButton = {
-            ConfirmButton(enabled = url.isNotEmpty()) {
+            ConfirmButton(enabled = url.isNotBlank()) {
                 cookiesViewModel.updateCookieProfile()
                 onDismissRequest()
             }

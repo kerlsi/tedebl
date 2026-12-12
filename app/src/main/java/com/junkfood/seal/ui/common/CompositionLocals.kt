@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -35,15 +36,18 @@ val LocalFixedColorRoles = staticCompositionLocalOf {
 
 @Composable
 fun SettingsProvider(windowWidthSizeClass: WindowWidthSizeClass, content: @Composable () -> Unit) {
+    val context = LocalContext.current
     PreferenceUtil.AppSettingsStateFlow.collectAsState().value.run {
         val tonalPalettes =
-            if (isDynamicColorEnabled && Build.VERSION.SDK_INT >= 31)
-                dynamicDarkColorScheme(LocalContext.current).toTonalPalettes()
-            else
-                Color(seedColor)
-                    .toTonalPalettes(
-                        paletteStyles.getOrElse(paletteStyleIndex) { PaletteStyle.TonalSpot }
-                    )
+            remember(isDynamicColorEnabled, seedColor, paletteStyleIndex, context) {
+                if (isDynamicColorEnabled && Build.VERSION.SDK_INT >= 31)
+                    dynamicDarkColorScheme(context).toTonalPalettes()
+                else
+                    Color(seedColor)
+                        .toTonalPalettes(
+                            paletteStyles.getOrElse(paletteStyleIndex) { PaletteStyle.TonalSpot }
+                        )
+            }
 
         CompositionLocalProvider(
             LocalDarkTheme provides darkTheme,

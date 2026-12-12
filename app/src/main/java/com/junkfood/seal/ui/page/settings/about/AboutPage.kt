@@ -97,7 +97,12 @@ fun AboutPage(
 
     val uriHandler = LocalUriHandler.current
     fun openUrl(url: String) {
-        uriHandler.openUri(url)
+        uriHandler
+            .runCatching { openUri(url) }
+            .onFailure {
+                clipboardManager.setText(AnnotatedString(url))
+                ToastUtil.makeToast(R.string.link_copied)
+            }
     }
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -254,7 +259,7 @@ fun AutoUpdateUnavailableDialog(onDismissRequest: () -> Unit = {}) {
                 onClick = { index ->
                     annotatedString.getUrlAnnotations(index, index).firstOrNull()?.let {
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                        uriHandler.openUri(it.item.url)
+                        uriHandler.runCatching { openUri(it.item.url) }
                     }
                 },
                 style =

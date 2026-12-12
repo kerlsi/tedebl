@@ -32,13 +32,13 @@ import com.junkfood.seal.util.DownloadUtil
 import com.junkfood.seal.util.PreferenceUtil
 import com.junkfood.seal.util.matchUrlFromSharedText
 import com.junkfood.seal.util.setLanguage
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import org.koin.androidx.viewmodel.ext.android.getViewModel
+import org.koin.androidx.viewmodel.ext.android.viewModel
 
 private const val TAG = "QuickDownloadActivity"
 
 class QuickDownloadActivity : ComponentActivity() {
+    private val viewModel: DownloadDialogViewModel by viewModel()
     private var sharedUrlCached: String = ""
 
     private fun Intent.getSharedURL(): String? {
@@ -67,8 +67,9 @@ class QuickDownloadActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         intent.getSharedURL()?.let { sharedUrlCached = it }
 
-        if (sharedUrlCached.isEmpty()) {
+        if (sharedUrlCached.isBlank()) {
             finish()
+            return
         }
 
         App.startService()
@@ -92,7 +93,6 @@ class QuickDownloadActivity : ComponentActivity() {
             runBlocking { setLanguage(PreferenceUtil.getLocaleFromPreference()) }
         }
 
-        val viewModel: DownloadDialogViewModel = getViewModel()
         viewModel.postAction(Action.ShowSheet(listOf(sharedUrlCached)))
 
         setContent {
@@ -118,15 +118,19 @@ class QuickDownloadActivity : ComponentActivity() {
 
                     LaunchedEffect(sheetValue, selectionState) {
                         if (sheetValue == DownloadDialogViewModel.SheetValue.Expanded) {
+                            val wasShowing = showDialog
                             showDialog = true
+                            if (wasShowing) {
+                                sheetState.show()
+                            }
                         } else if (sheetValue == DownloadDialogViewModel.SheetValue.Hidden) {
-                            launch { sheetState.hide() }
-                                .invokeOnCompletion {
-                                    showDialog = false
-                                    if (selectionState == SelectionState.Idle) {
-                                        this@QuickDownloadActivity.finish()
-                                    }
-                                }
+                            if (showDialog) {
+                                sheetState.hide()
+                            }
+                            showDialog = false
+                            if (selectionState == SelectionState.Idle) {
+                                this@QuickDownloadActivity.finish()
+                            }
                         }
                     }
 
@@ -164,6 +168,17 @@ class QuickDownloadActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val url = intent.getSharedURL()
+        if (!url.isNullOrBlank()) {
+            sharedUrlCached = url
+            viewModel.postAction(Action.Reset)
+            viewModel.postAction(Action.ShowSheet(listOf(url)))
         }
     }
 }

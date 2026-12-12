@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.junkfood.seal.App
 import com.junkfood.seal.R
+import com.junkfood.seal.database.objects.CommandTemplate
 import com.junkfood.seal.ui.common.HapticFeedback.longPressHapticFeedback
 import com.junkfood.seal.ui.common.motion.materialSharedAxisX
 import com.junkfood.seal.ui.component.ButtonChip
@@ -135,6 +136,7 @@ import com.junkfood.seal.util.FORMAT_SELECTION
 import com.junkfood.seal.util.PreferenceStrings
 import com.junkfood.seal.util.PreferenceUtil
 import com.junkfood.seal.util.PreferenceUtil.getBoolean
+import com.junkfood.seal.util.PreferenceUtil.getInt
 import com.junkfood.seal.util.PreferenceUtil.updateBoolean
 import com.junkfood.seal.util.PreferenceUtil.updateInt
 import com.junkfood.seal.util.SUBTITLE
@@ -379,12 +381,12 @@ private fun DownloadDialogContent(
                         onConfigSave = {
                             Config.updatePreferences(newValue = it, oldValue = config)
                         },
-                        settingChips = {
+                        settingChips = { currentSelectedType ->
                             AdditionalSettings(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                                 isQuickDownload = false,
                                 preference = preferences,
-                                selectedType = config.downloadType,
+                                selectedType = currentSelectedType,
                                 onPreferenceUpdate = {
                                     onPreferencesUpdate(
                                         DownloadUtil.DownloadPreferences.createFromPreferences()
@@ -534,7 +536,7 @@ private fun ConfigurePage(
     url: String = "",
     config: Config,
     preferences: DownloadUtil.DownloadPreferences,
-    settingChips: @Composable () -> Unit,
+    settingChips: @Composable (DownloadType?) -> Unit,
     onPresetEdit: (DownloadType?) -> Unit = {},
     onConfigSave: (Config) -> Unit,
     onActionPost: (Action) -> Unit,
@@ -542,15 +544,23 @@ private fun ConfigurePage(
     val scope = rememberCoroutineScope()
     var selectedType by remember(config) { mutableStateOf(config.downloadType) }
     var useFormatSelection by remember(config) { mutableStateOf(config.useFormatSelection) }
-    val canProceed = selectedType in config.typeEntries
 
     var showTemplateSelectionDialog by remember { mutableStateOf(false) }
     var showTemplateCreatorDialog by remember { mutableStateOf(false) }
     var showTemplateEditorDialog by remember { mutableStateOf(false) }
-    val template by
+    val templateList by PreferenceUtil.templateListStateFlow.collectAsStateWithLifecycle()
+    val selectedTemplateId by
         remember(showTemplateCreatorDialog, showTemplateSelectionDialog, showTemplateEditorDialog) {
-            mutableStateOf(PreferenceUtil.getTemplate())
+            mutableIntStateOf(TEMPLATE_ID.getInt())
         }
+    val template =
+        remember(templateList, selectedTemplateId) {
+            templateList.find { it.id == selectedTemplateId }
+                ?: templateList.firstOrNull()
+                ?: CommandTemplate(id = 0, name = "", template = "")
+        }
+    val canProceed =
+        selectedType in config.typeEntries && (selectedType != Command || templateList.isNotEmpty())
 
     LaunchedEffect(selectedType) {
         if (selectedType == Playlist) {
@@ -638,7 +648,9 @@ private fun ConfigurePage(
             }
         }
         var expanded by remember { mutableStateOf(false) }
-        ExpandableTitle(expanded = expanded, onClick = { expanded = true }) { settingChips() }
+        ExpandableTitle(expanded = expanded, onClick = { expanded = true }) {
+            settingChips(selectedType)
+        }
 
         ActionButtons(
             modifier = Modifier.padding(horizontal = 20.dp),
@@ -740,7 +752,7 @@ fun ConfigurePagePlaylistVariant(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 isQuickDownload = false,
                 preference = preferences,
-                selectedType = Audio,
+                selectedType = selectedType,
                 onPreferenceUpdate = {
                     onPreferencesUpdate(DownloadUtil.DownloadPreferences.createFromPreferences())
                 },
@@ -754,7 +766,7 @@ fun ConfigurePagePlaylistVariant(
             useFormatSelection = false,
             onCancel = onDismissRequest,
             onDownload = {
-                onDownload(initialDownloadType)
+                onDownload(selectedType)
                 onDismissRequest()
             },
             onFetchInfo = { throw IllegalStateException() },
@@ -769,7 +781,7 @@ private fun AdditionalSettings(
     isQuickDownload: Boolean,
     selectedType: DownloadType?,
     preference: DownloadUtil.DownloadPreferences,
-    onNavigateToCookieGeneratorPage: (String) -> Unit = {},
+    onNavigateToCookieGeneratorPage: ((String) -> Unit)? = null,
     onPreferenceUpdate: () -> Unit,
 ) {
     val cookiesProfiles by DatabaseUtil.getCookiesFlow().collectAsStateWithLifecycle(emptyList())
@@ -781,7 +793,7 @@ private fun AdditionalSettings(
                 VideoFilterChip(
                     selected = preference.cookies,
                     onClick = {
-                        if (isQuickDownload) {
+                        if (isQuickDownload || onNavigateToCookieGeneratorPage == null) {
                             COOKIES.updateBoolean(!cookies)
                             onPreferenceUpdate()
                         } else {
@@ -812,7 +824,11 @@ private fun AdditionalSettings(
             )
         }
 
-        if (showCookiesDialog && cookiesProfiles.isNotEmpty()) {
+        if (
+            showCookiesDialog &&
+                cookiesProfiles.isNotEmpty() &&
+                onNavigateToCookieGeneratorPage != null
+        ) {
             CookiesQuickSettingsDialog(
                 onDismissRequest = { showCookiesDialog = false },
                 onConfirm = {},

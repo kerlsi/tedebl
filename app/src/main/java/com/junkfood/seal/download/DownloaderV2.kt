@@ -2,6 +2,7 @@ package com.junkfood.seal.download
 
 import android.app.PendingIntent
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.snapshotFlow
@@ -32,6 +33,7 @@ import com.yausername.youtubedl_android.YoutubeDL
 import kotlin.collections.component1
 import kotlin.collections.component2
 import kotlin.collections.set
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -45,6 +47,8 @@ import org.koin.core.component.KoinComponent
 private const val TAG = "DownloaderV2"
 
 private const val MAX_CONCURRENCY = 3
+private const val PROGRESS_UI_UPDATE_INTERVAL_MS = 200L
+private const val PROGRESS_UI_MIN_DELTA = 0.01f
 
 interface DownloaderV2 {
     fun getTaskStateMap(): SnapshotStateMap<Task, Task.State>
@@ -105,8 +109,14 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
     init {
         scope.launch(Dispatchers.Default) {
             snapshotFlow
+                .map { map -> map.mapValues { (_, state) -> state.downloadState::class } }
+                .distinctUntilChanged()
                 .onEach { doYourWork() }
-                .map { it.countRunning() }
+                .map { stateClasses ->
+                    stateClasses.values.count {
+                        it == Running::class || it == FetchingInfo::class
+                    }
+                }
                 .distinctUntilChanged()
                 .collect { if (it > 0) App.startService() else App.stopService() }
         }
@@ -116,13 +126,27 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
             enqueueFromBackup()
 
             snapshotFlow
-                .map { it.filter { it.value.downloadState !is Completed } }
-                .distinctUntilChanged()
-                .collect {
-                    it.forEach { Log.d(TAG, it.value.viewState.title) }
-                    PreferenceUtil.encodeTaskListBackup(it)
-                }
+                .map { it.filter { entry -> entry.value.downloadState !is Completed } }
+                .distinctUntilChanged { old, new -> old.structuralEquals(new) }
+                .collect { PreferenceUtil.encodeTaskListBackup(it) }
         }
+    }
+
+    private fun Map<Task, Task.State>.structuralEquals(other: Map<Task, Task.State>): Boolean {
+        if (size != other.size) return false
+        for ((task, state) in this) {
+            val otherState = other[task] ?: return false
+            if ((state.videoInfo == null) != (otherState.videoInfo == null)) return false
+            if (state.viewState != otherState.viewState) return false
+            val ds1 = state.downloadState
+            val ds2 = otherState.downloadState
+            if (ds1 is Running && ds2 is Running) {
+                if (ds1.taskId != ds2.taskId) return false
+            } else if (ds1 != ds2) {
+                return false
+            }
+        }
+        return true
     }
 
     private fun enqueueFromBackup() {
@@ -254,7 +278,7 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
         val taskInfo = task.type
         val playlistIndex = if (taskInfo is TypeInfo.Playlist) taskInfo.index else null
         scope
-            .launch(Dispatchers.Default) {
+            .launch(Dispatchers.IO) {
                 DownloadUtil.fetchVideoInfoFromUrl(
                         url = url,
                         playlistIndex = playlistIndex,
@@ -262,9 +286,12 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
                         taskKey = id,
                     )
                     .onSuccess {
-                        info = it
-                        downloadState = ReadyWithInfo
-                        viewState = Task.ViewState.fromVideoInfo(it)
+                        task.state =
+                            task.state.copy(
+                                videoInfo = it,
+                                downloadState = ReadyWithInfo,
+                                viewState = Task.ViewState.fromVideoInfo(it),
+                            )
                     }
                     .onFailure { throwable ->
                         if (throwable is YoutubeDL.CanceledException) {
@@ -328,26 +355,49 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
             return
         }
         scope
-            .launch(Dispatchers.Default) {
+            .launch(Dispatchers.IO) {
+                var lastUiUpdateTime = 0L
+                var lastUiProgress = Float.NEGATIVE_INFINITY
                 DownloadUtil.downloadVideo(
                         videoInfo = info,
                         taskId = id,
                         downloadPreferences = preferences,
                         progressCallback = { progressPercentage, _, text ->
                             val progress = progressPercentage / 100f
-                            when (val preState = downloadState) {
-                                is Running -> {
-                                    downloadState =
-                                        preState.copy(progress = progress, progressText = text)
-                                    NotificationUtil.notifyProgress(
-                                        notificationId = notificationId,
-                                        progress = progressPercentage.toInt(),
-                                        text = text,
-                                        title = viewState.title,
-                                        taskId = id,
-                                    )
+                            val now = SystemClock.elapsedRealtime()
+                            val isFirstOrComplete =
+                                lastUiUpdateTime == 0L || progressPercentage >= 100f
+                            val crossedIndeterminate =
+                                (progress < 0f) != (lastUiProgress < 0f)
+                            val deltaMet =
+                                progress >= 0f &&
+                                    lastUiProgress >= 0f &&
+                                    abs(progress - lastUiProgress) >= PROGRESS_UI_MIN_DELTA
+                            val intervalMet =
+                                now - lastUiUpdateTime >= PROGRESS_UI_UPDATE_INTERVAL_MS
+
+                            if (
+                                isFirstOrComplete ||
+                                    crossedIndeterminate ||
+                                    deltaMet ||
+                                    intervalMet
+                            ) {
+                                lastUiUpdateTime = now
+                                lastUiProgress = progress
+                                when (val preState = downloadState) {
+                                    is Running -> {
+                                        downloadState =
+                                            preState.copy(progress = progress, progressText = text)
+                                        NotificationUtil.notifyProgress(
+                                            notificationId = notificationId,
+                                            progress = progressPercentage.toInt(),
+                                            text = text,
+                                            title = viewState.title,
+                                            taskId = id,
+                                        )
+                                    }
+                                    else -> {}
                                 }
-                                else -> {}
                             }
                         },
                     )
@@ -444,26 +494,42 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
         check(type is TypeInfo.CustomCommand)
         val template = type.template
         scope
-            .launch {
+            .launch(Dispatchers.IO) {
+                var lastUiUpdateTime = 0L
+                var lastUiProgress = Float.NEGATIVE_INFINITY
                 DownloadUtil.executeCustomCommandTask(url, id, template, preferences) {
                         progressPercentage,
                         _,
                         text ->
                         val progress = progressPercentage / 100f
-                        when (val preState = downloadState) {
-                            is Running -> {
-                                downloadState =
-                                    preState.copy(progress = progress, progressText = text)
-                                NotificationUtil.makeNotificationForCustomCommand(
-                                    notificationId = notificationId,
-                                    taskId = id,
-                                    progress = progressPercentage.toInt(),
-                                    templateName = template.name,
-                                    taskUrl = url,
-                                    text = text,
-                                )
+                        val now = SystemClock.elapsedRealtime()
+                        val isFirstOrComplete =
+                            lastUiUpdateTime == 0L || progressPercentage >= 100f
+                        val crossedIndeterminate = (progress < 0f) != (lastUiProgress < 0f)
+                        val deltaMet =
+                            progress >= 0f &&
+                                lastUiProgress >= 0f &&
+                                abs(progress - lastUiProgress) >= PROGRESS_UI_MIN_DELTA
+                        val intervalMet = now - lastUiUpdateTime >= PROGRESS_UI_UPDATE_INTERVAL_MS
+
+                        if (isFirstOrComplete || crossedIndeterminate || deltaMet || intervalMet) {
+                            lastUiUpdateTime = now
+                            lastUiProgress = progress
+                            when (val preState = downloadState) {
+                                is Running -> {
+                                    downloadState =
+                                        preState.copy(progress = progress, progressText = text)
+                                    NotificationUtil.makeNotificationForCustomCommand(
+                                        notificationId = notificationId,
+                                        taskId = id,
+                                        progress = progressPercentage.toInt(),
+                                        templateName = template.name,
+                                        taskUrl = url,
+                                        text = text,
+                                    )
+                                }
+                                else -> {}
                             }
-                            else -> {}
                         }
                     }
                     .onFailure { throwable ->

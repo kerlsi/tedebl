@@ -9,8 +9,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
+import java.util.concurrent.ConcurrentHashMap
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE
 import com.junkfood.seal.App.Companion.context
@@ -32,12 +34,29 @@ object NotificationUtil {
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private const val PROGRESS_MAX = 100
     private const val PROGRESS_INITIAL = 0
+    private const val PROGRESS_NOTIFICATION_THROTTLE_MS = 500L
     private const val CHANNEL_ID = "download_notification"
     private const val SERVICE_CHANNEL_ID = "download_service"
     private const val NOTIFICATION_GROUP_ID = "seal.download.notification"
     private const val DEFAULT_NOTIFICATION_ID = 100
     const val SERVICE_NOTIFICATION_ID = 123
     private lateinit var serviceNotification: Notification
+
+    private val lastProgressNotificationMap = ConcurrentHashMap<Int, Pair<Long, Int>>()
+
+    private fun shouldNotifyProgress(notificationId: Int, progress: Int): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val prev = lastProgressNotificationMap[notificationId]
+        val shouldNotify =
+            prev == null ||
+                (progress >= PROGRESS_MAX && prev.second < PROGRESS_MAX) ||
+                ((progress <= 0) != (prev.second <= 0)) ||
+                (now - prev.first >= PROGRESS_NOTIFICATION_THROTTLE_MS)
+        if (shouldNotify) {
+            lastProgressNotificationMap[notificationId] = now to progress
+        }
+        return shouldNotify
+    }
 
     //    private var builder =
     //        NotificationCompat.Builder(context, CHANNEL_ID).setSmallIcon(R.drawable.ic_stat_seal)
@@ -74,6 +93,7 @@ object NotificationUtil {
         text: String? = null,
     ) {
         if (!NOTIFICATION.getBoolean()) return
+        if (!shouldNotifyProgress(notificationId, progress)) return
         val pendingIntent =
             taskId?.let {
                 Intent(context.applicationContext, NotificationActionReceiver::class.java)
@@ -112,6 +132,7 @@ object NotificationUtil {
         intent: PendingIntent? = null,
     ) {
         Log.d(TAG, "finishNotification: ")
+        lastProgressNotificationMap.remove(notificationId)
         notificationManager.cancel(notificationId)
         if (!NOTIFICATION.getBoolean()) return
 
@@ -131,6 +152,7 @@ object NotificationUtil {
         title: String? = null,
         text: String? = null,
     ) {
+        lastProgressNotificationMap.remove(notificationId)
         //        notificationManager.cancel(notificationId)
         val builder =
             NotificationCompat.Builder(context, CHANNEL_ID)
@@ -167,6 +189,7 @@ object NotificationUtil {
     }
 
     fun cancelNotification(notificationId: Int) {
+        lastProgressNotificationMap.remove(notificationId)
         notificationManager.cancel(notificationId)
     }
 
@@ -176,6 +199,7 @@ object NotificationUtil {
         notificationId: Int,
         report: String,
     ) {
+        lastProgressNotificationMap.remove(notificationId)
         if (!NOTIFICATION.getBoolean()) return
 
         val intent =
@@ -219,6 +243,7 @@ object NotificationUtil {
         taskUrl: String,
     ) {
         if (!NOTIFICATION.getBoolean()) return
+        if (!shouldNotifyProgress(notificationId, progress)) return
 
         val intent =
             Intent(context.applicationContext, NotificationActionReceiver::class.java)
@@ -252,6 +277,7 @@ object NotificationUtil {
     }
 
     fun cancelAllNotifications() {
+        lastProgressNotificationMap.clear()
         notificationManager.cancelAll()
     }
 

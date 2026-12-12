@@ -130,18 +130,23 @@ fun FormatPage(
     downloader: DownloaderV2 = koinInject(),
     onNavigateBack: () -> Unit = {},
 ) {
-    if (videoInfo.formats.isNullOrEmpty()) return
+    if (videoInfo.formats.isNullOrEmpty()) {
+        LaunchedEffect(videoInfo) { onNavigateBack() }
+        return
+    }
     val audioOnly = EXTRACT_AUDIO.getBoolean()
     val mergeAudioStream = MERGE_MULTI_AUDIO_STREAM.getBoolean()
     val subtitleLanguageRegex = SUBTITLE_LANGUAGE.getString()
     val downloadSubtitle = SUBTITLE.getBoolean()
     val initialSelectedSubtitles =
-        if (downloadSubtitle) {
-            videoInfo
-                .run { subtitles.keys + automaticCaptions.keys }
-                .filterWithRegex(subtitleLanguageRegex)
-        } else {
-            emptySet()
+        remember(videoInfo, downloadSubtitle, subtitleLanguageRegex) {
+            if (downloadSubtitle) {
+                videoInfo
+                    .run { subtitles.keys + automaticCaptions.keys }
+                    .filterWithRegex(subtitleLanguageRegex)
+            } else {
+                emptySet()
+            }
         }
 
     var showUpdateSubtitleDialog by remember { mutableStateOf(false) }
@@ -296,11 +301,17 @@ private fun FormatPageImpl(
 
     if (videoInfo.formats.isNullOrEmpty()) return
     val videoOnlyFormats =
-        videoInfo.formats.filter { it.vcodec != "none" && it.acodec == "none" }.reversed()
+        remember(videoInfo) {
+            videoInfo.formats.filter { it.vcodec != "none" && it.acodec == "none" }.reversed()
+        }
     val audioOnlyFormats =
-        videoInfo.formats.filter { it.acodec != "none" && it.vcodec == "none" }.reversed()
+        remember(videoInfo) {
+            videoInfo.formats.filter { it.acodec != "none" && it.vcodec == "none" }.reversed()
+        }
     val videoAudioFormats =
-        videoInfo.formats.filter { it.acodec != "none" && it.vcodec != "none" }.reversed()
+        remember(videoInfo) {
+            videoInfo.formats.filter { it.acodec != "none" && it.vcodec != "none" }.reversed()
+        }
 
     val duration = videoInfo.duration ?: 0.0
 
@@ -350,11 +361,15 @@ private fun FormatPageImpl(
     var videoTitle by remember { mutableStateOf("") }
 
     val suggestedSubtitleMap: Map<String, List<SubtitleFormat>> =
-        videoInfo.subtitles.takeIf { it.isNotEmpty() }
-            ?: videoInfo.automaticCaptions.filterKeys { it.endsWith("-orig") }
+        remember(videoInfo) {
+            videoInfo.subtitles.takeIf { it.isNotEmpty() }
+                ?: videoInfo.automaticCaptions.filterKeys { it.endsWith("-orig") }
+        }
 
     val otherSubtitleMap: Map<String, List<SubtitleFormat>> =
-        videoInfo.subtitles + videoInfo.automaticCaptions - suggestedSubtitleMap.keys
+        remember(videoInfo, suggestedSubtitleMap) {
+            videoInfo.subtitles + videoInfo.automaticCaptions - suggestedSubtitleMap.keys
+        }
 
     LaunchedEffect(isClippingVideo) {
         delay(200)
@@ -464,7 +479,12 @@ private fun FormatPageImpl(
                         onClippingToggled = { isClippingVideo = !isClippingVideo },
                         onSplittingToggled = { isSplittingVideo = !isSplittingVideo },
                         onRename = { showRenameDialog = true },
-                        onOpenThumbnail = { uriHandler.openUri(thumbnail.toHttpsUrl()) },
+                        onOpenThumbnail = {
+                            val url = thumbnail.toHttpsUrl()
+                            if (url.isNotEmpty()) {
+                                runCatching { uriHandler.openUri(url) }
+                            }
+                        },
                     )
                 }
             }
@@ -830,15 +850,18 @@ private fun (Map<String, List<SubtitleFormat>>).filterWithSearchText(
 }
 
 private fun Map<String, List<SubtitleFormat>>.sortedWithSelection(
-    selectedKeys: List<String>
+    selectedKeys: Collection<String>
 ): Map<String, List<SubtitleFormat>> {
+    val selectedSet = selectedKeys.toHashSet()
     return this.toList()
         .sortedWith { entry1, entry2 ->
+            val firstSelected = entry1.first in selectedSet
+            val secondSelected = entry2.first in selectedSet
             when {
-                entry1.first in selectedKeys && entry2.first in selectedKeys ->
+                firstSelected && secondSelected ->
                     entry1.compareTo(entry2) // Both in selectedKeys - equal priority
-                entry1.first in selectedKeys -> -1 // str1 has priority
-                entry2.first in selectedKeys -> 1 // str2 has priority
+                firstSelected -> -1 // str1 has priority
+                secondSelected -> 1 // str2 has priority
                 else -> entry1.compareTo(entry2)
             }
         }
@@ -884,10 +907,20 @@ private fun SubtitleSelectionDialog(
     }
     val selectedAutoCaptions = remember { mutableStateListOf<String>() }
 
-    val suggestedSubtitlesFiltered =
-        suggestedSubtitles.filterWithSearchText(searchText).sortedWithSelection(selectedSubtitles)
-    val autoCaptionsFiltered =
-        autoCaptions.filterWithSearchText(searchText).sortedWithSelection(selectedSubtitles)
+    val suggestedSubtitlesFiltered by
+        remember(suggestedSubtitles, searchText) {
+            derivedStateOf {
+                suggestedSubtitles
+                    .filterWithSearchText(searchText)
+                    .sortedWithSelection(selectedSubtitles)
+            }
+        }
+    val autoCaptionsFiltered by
+        remember(autoCaptions, searchText) {
+            derivedStateOf {
+                autoCaptions.filterWithSearchText(searchText).sortedWithSelection(selectedSubtitles)
+            }
+        }
 
     SealDialog(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -1022,8 +1055,14 @@ private fun ClickableTextAction(
 }
 
 fun <T : Collection<String>> T.filterWithRegex(subtitleLanguageRegex: String): Set<String> {
-    val regexGroup = subtitleLanguageRegex.split(',')
-    return filter { language -> regexGroup.any { Regex(it).matchEntire(language) != null } }.toSet()
+    val regexGroup =
+        subtitleLanguageRegex
+            .split(',')
+            .mapNotNull { pattern ->
+                if (pattern.isEmpty()) null else runCatching { Regex(pattern) }.getOrNull()
+            }
+    if (regexGroup.isEmpty()) return emptySet()
+    return filter { language -> regexGroup.any { it.matchEntire(language) != null } }.toSet()
 }
 
 @OptIn(ExperimentalLayoutApi::class)

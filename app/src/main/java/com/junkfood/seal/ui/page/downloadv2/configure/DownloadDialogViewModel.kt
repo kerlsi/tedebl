@@ -14,11 +14,13 @@ import com.junkfood.seal.util.PlaylistResult
 import com.junkfood.seal.util.ToastUtil
 import com.junkfood.seal.util.VideoInfo
 import com.yausername.youtubedl_android.YoutubeDL
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -117,26 +119,45 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
     }
 
     private fun sniffImagesFromUrl(url: String) {
+        val taskKey = "SniffImages_$url"
         val job =
             viewModelScope.launch(Dispatchers.IO) {
-                ToastUtil.makeToastSuspend(context.getString(R.string.sniffing_images))
-                val images = ImageSniffer.sniffImagesSuspend(context, url)
-                if (images.isNotEmpty()) {
-                    ToastUtil.makeToastSuspend(
-                        context.getString(R.string.sniff_images_found, images.size)
-                    )
-                    ImageDownloadUtil.downloadImages(
-                        appContext = context,
-                        imageUrls = images,
-                        pageUrl = url,
-                    )
-                    withContext(Dispatchers.Main) { hideDialog() }
-                } else {
+                try {
+                    ToastUtil.makeToastSuspend(context.getString(R.string.sniffing_images))
+                    val images = ImageSniffer.sniffImagesSuspend(context, url)
+                    if (!isActive) return@launch
+                    if (images.isNotEmpty()) {
+                        ToastUtil.makeToastSuspend(
+                            context.getString(R.string.sniff_images_found, images.size)
+                        )
+                        ImageDownloadUtil.downloadImages(
+                            appContext = context,
+                            imageUrls = images,
+                            pageUrl = url,
+                        )
+                    } else {
+                        ToastUtil.makeToastSuspend(
+                            context.getString(R.string.sniff_images_not_found)
+                        )
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (isActive && (sheetState as? SheetState.Loading)?.taskKey == taskKey) {
+                            hideDialog(cancelLoading = false)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (th: Throwable) {
+                    th.printStackTrace()
                     ToastUtil.makeToastSuspend(context.getString(R.string.sniff_images_not_found))
-                    withContext(Dispatchers.Main) { hideDialog() }
+                    withContext(Dispatchers.Main) {
+                        if (isActive && (sheetState as? SheetState.Loading)?.taskKey == taskKey) {
+                            hideDialog(cancelLoading = false)
+                        }
+                    }
                 }
             }
-        mSheetStateFlow.update { SheetState.Loading(taskKey = "SniffImages_$url", job = job) }
+        mSheetStateFlow.update { SheetState.Loading(taskKey = taskKey, job = job) }
     }
 
     private fun proceedWithUrls(action: Action.ProceedWithURLs) {
@@ -145,6 +166,7 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
 
     private fun fetchPlaylist(action: Action.FetchPlaylist) {
         val (url, preferences) = action
+        val taskKey = "FetchPlaylist_$url"
 
         val job =
             viewModelScope.launch(Dispatchers.IO) {
@@ -154,55 +176,97 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                     )
                     .onSuccess { info ->
                         withContext(Dispatchers.Main) {
+                            if (!isActive || (sheetState as? SheetState.Loading)?.taskKey != taskKey) {
+                                return@withContext
+                            }
                             when (info) {
                                 is PlaylistResult -> {
                                     mSelectionStateFlow.update {
                                         SelectionState.PlaylistSelection(result = info)
                                     }
+                                    hideDialog(cancelLoading = false)
                                 }
 
                                 is VideoInfo -> {
-                                    mSelectionStateFlow.update {
-                                        SelectionState.FormatSelection(info = info)
+                                    if (info.formats.isNullOrEmpty()) {
+                                        mSheetStateFlow.update {
+                                            SheetState.Error(
+                                                action = action,
+                                                throwable =
+                                                    IllegalStateException(
+                                                        "No downloadable formats found"
+                                                    ),
+                                            )
+                                        }
+                                    } else {
+                                        mSelectionStateFlow.update {
+                                            SelectionState.FormatSelection(info = info)
+                                        }
+                                        hideDialog(cancelLoading = false)
                                     }
                                 }
                             }
-                            hideDialog()
                         }
                     }
                     .onFailure { th ->
-                        mSheetStateFlow.update { SheetState.Error(action = action, throwable = th) }
+                        if (th is CancellationException) throw th
+                        withContext(Dispatchers.Main) {
+                            if (!isActive || (sheetState as? SheetState.Loading)?.taskKey != taskKey) {
+                                return@withContext
+                            }
+                            mSheetStateFlow.update {
+                                SheetState.Error(action = action, throwable = th)
+                            }
+                        }
                     }
             }
-        mSheetStateFlow.update { SheetState.Loading(taskKey = "FetchPlaylist_$url", job = job) }
+        mSheetStateFlow.update { SheetState.Loading(taskKey = taskKey, job = job) }
     }
 
     private fun fetchFormat(action: Action.FetchFormats) {
         val (url, audioOnly, preferences) = action
+        val taskKey = "FetchFormat_$url"
 
         val job =
             viewModelScope.launch(Dispatchers.IO) {
                 DownloadUtil.fetchVideoInfoFromUrl(
                         url = url,
                         preferences = preferences.copy(extractAudio = audioOnly),
-                        taskKey = "FetchFormat_$url",
+                        taskKey = taskKey,
                     )
                     .onSuccess { info ->
                         withContext(Dispatchers.Main) {
-                            mSelectionStateFlow.update {
-                                SelectionState.FormatSelection(info = info)
+                            if (!isActive || (sheetState as? SheetState.Loading)?.taskKey != taskKey) {
+                                return@withContext
                             }
-                            hideDialog()
+                            if (info.formats.isNullOrEmpty()) {
+                                mSheetStateFlow.update {
+                                    SheetState.Error(
+                                        action = action,
+                                        throwable =
+                                            IllegalStateException("No downloadable formats found"),
+                                    )
+                                }
+                            } else {
+                                mSelectionStateFlow.update {
+                                    SelectionState.FormatSelection(info = info)
+                                }
+                                hideDialog(cancelLoading = false)
+                            }
                         }
                     }
                     .onFailure { th ->
+                        if (th is CancellationException) throw th
                         withContext(Dispatchers.Main) {
+                            if (!isActive || (sheetState as? SheetState.Loading)?.taskKey != taskKey) {
+                                return@withContext
+                            }
                             mSheetStateFlow.update { SheetState.Error(action, throwable = th) }
                         }
                     }
             }
 
-        mSheetStateFlow.update { SheetState.Loading(taskKey = "FetchFormat_$url", job = job) }
+        mSheetStateFlow.update { SheetState.Loading(taskKey = taskKey, job = job) }
     }
 
     private fun downloadWithPreset(
@@ -225,17 +289,15 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                 preferences = preferences,
             )
         downloader.enqueue(task)
+        hideDialog()
     }
 
-    private fun hideDialog() {
-        mSheetValueFlow.update { SheetValue.Hidden }
-        when (sheetState) {
-            is SheetState.Loading -> {
-                cancel()
-            }
-
-            else -> {}
+    private fun hideDialog(cancelLoading: Boolean = true) {
+        if (cancelLoading && sheetState is SheetState.Loading) {
+            cancel()
         }
+        mSheetValueFlow.update { SheetValue.Hidden }
+        mSheetStateFlow.update { SheetState.InputUrl }
     }
 
     private fun showDialog(action: Action.ShowSheet) {
@@ -252,10 +314,8 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
         return when (val state = sheetState) {
             is SheetState.Loading -> {
                 val res = YoutubeDL.destroyProcessById(id = state.taskKey)
-                if (res) {
-                    state.job.cancel()
-                }
-                return res
+                state.job.cancel()
+                res
             }
             else -> false
         }

@@ -45,6 +45,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -79,7 +81,10 @@ import com.junkfood.seal.util.PreferenceUtil
 import com.junkfood.seal.util.PreferenceUtil.updateInt
 import com.junkfood.seal.util.TEMPLATE_ID
 import com.junkfood.seal.util.matchUrlFromString
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -114,10 +119,10 @@ fun TaskListPage(onNavigateBack: () -> Unit, onNavigateToDetail: (Int) -> Unit) 
         floatingActionButton = {
             FloatingActionButton(
                 onClick = {
-                    scope.launch {
+                    if (showBottomSheet) {
+                        scope.launch { sheetState.show() }
+                    } else {
                         showBottomSheet = true
-                        delay(50)
-                        sheetState.show()
                     }
                 },
                 modifier = Modifier.padding(vertical = 18.dp, horizontal = 6.dp),
@@ -158,10 +163,26 @@ fun TaskListPage(onNavigateBack: () -> Unit, onNavigateToDetail: (Int) -> Unit) 
         }
     }
     val onDismissRequest: () -> Unit = {
-        scope.launch { sheetState.hide() }.invokeOnCompletion { showBottomSheet = false }
+        scope.launch {
+            sheetState.hide()
+            showBottomSheet = false
+        }
     }
 
-    BackHandler(showBottomSheet) { onDismissRequest() }
+    LaunchedEffect(showBottomSheet) {
+        if (showBottomSheet) {
+            withFrameNanos {}
+            try {
+                sheetState.show()
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) throw e
+            }
+            snapshotFlow { sheetState.currentValue }.first { it == ModalBottomSheetValue.Hidden }
+            showBottomSheet = false
+        }
+    }
+
+    BackHandler(sheetState.isVisible) { onDismissRequest() }
 
     if (showBottomSheet)
         SealModalBottomSheetM2(

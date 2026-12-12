@@ -72,13 +72,16 @@ fun String.isNumberInRange(start: Int, end: Int): Boolean {
 private const val URL_REGEX_PATTERN =
     "(http|https)://[\\w\\-_]+(\\.[\\w\\-_]+)+([\\w\\-.,@?^=%&:/~+#]*[\\w\\-@?^=%&/~+#])?"
 
+private val HTTP_PREFIX_REGEX = Regex("^(http:).*")
+private val URL_PATTERN: Pattern = Pattern.compile(URL_REGEX_PATTERN)
+
 fun String.isNumberInRange(range: IntRange): Boolean = this.isNumberInRange(range.first, range.last)
 
 fun ClosedFloatingPointRange<Float>.toIntRange() =
     IntRange(start.roundToInt(), endInclusive.roundToInt())
 
 fun String?.toHttpsUrl(): String =
-    this?.run { if (matches(Regex("^(http:).*"))) replaceFirst("http", "https") else this } ?: ""
+    this?.run { if (matches(HTTP_PREFIX_REGEX)) replaceFirst("http", "https") else this } ?: ""
 
 fun matchUrlFromClipboard(string: String, isMatchingMultiLink: Boolean = false): String {
     findURLsFromString(string, !isMatchingMultiLink).joinToString(separator = "\n").run {
@@ -127,9 +130,8 @@ fun findURLsFromString(input: String, firstMatchOnly: Boolean = false): List<Str
     }
 
     val result = mutableListOf<String>()
-    val pattern = Pattern.compile(URL_REGEX_PATTERN)
 
-    with(pattern.matcher(input)) {
+    with(URL_PATTERN.matcher(input)) {
         if (!firstMatchOnly) {
             while (find()) {
                 result += group()

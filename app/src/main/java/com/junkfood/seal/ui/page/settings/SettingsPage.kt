@@ -57,13 +57,15 @@ import com.junkfood.seal.util.EXTRACT_AUDIO
 import com.junkfood.seal.util.PreferenceUtil.getBoolean
 import com.junkfood.seal.util.PreferenceUtil.updateInt
 import com.junkfood.seal.util.SHOW_SPONSOR_MSG
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @SuppressLint("BatteryLife")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsPage(onNavigateBack: () -> Unit, onNavigateTo: (String) -> Unit) {
     val context = LocalContext.current
-    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    val pm = remember(context) { context.getSystemService(Context.POWER_SERVICE) as PowerManager }
     var showBatteryHint by remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -74,26 +76,35 @@ fun SettingsPage(onNavigateBack: () -> Unit, onNavigateTo: (String) -> Unit) {
         )
     }
     val intent =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                data = Uri.parse("package:${context.packageName}")
+        remember(context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                }
+            } else {
+                Intent()
             }
-        } else {
-            Intent()
         }
-    val isActivityAvailable: Boolean =
-        if (Build.VERSION.SDK_INT < 23) false
-        else if (Build.VERSION.SDK_INT < 33)
-            context.packageManager
-                .queryIntentActivities(intent, PackageManager.MATCH_ALL)
-                .isNotEmpty()
-        else
-            context.packageManager
-                .queryIntentActivities(
-                    intent,
-                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_SYSTEM_ONLY.toLong()),
-                )
-                .isNotEmpty()
+    var isActivityAvailable by remember { mutableStateOf(false) }
+    LaunchedEffect(context, intent) {
+        isActivityAvailable =
+            withContext(Dispatchers.IO) {
+                if (Build.VERSION.SDK_INT < 23) false
+                else if (Build.VERSION.SDK_INT < 33)
+                    context.packageManager
+                        .queryIntentActivities(intent, PackageManager.MATCH_ALL)
+                        .isNotEmpty()
+                else
+                    context.packageManager
+                        .queryIntentActivities(
+                            intent,
+                            PackageManager.ResolveInfoFlags.of(
+                                PackageManager.MATCH_SYSTEM_ONLY.toLong()
+                            ),
+                        )
+                        .isNotEmpty()
+            }
+    }
 
     val launcher =
         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {

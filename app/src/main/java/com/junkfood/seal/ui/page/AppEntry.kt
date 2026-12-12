@@ -23,7 +23,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -66,6 +65,7 @@ import com.junkfood.seal.ui.page.settings.network.NetworkPreferences
 import com.junkfood.seal.ui.page.settings.network.WebViewPage
 import com.junkfood.seal.ui.page.settings.troubleshooting.TroubleShootingPage
 import com.junkfood.seal.ui.page.videolist.VideoListPage
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 
@@ -81,7 +81,6 @@ fun AppEntry(dialogViewModel: DownloadDialogViewModel) {
     val context = LocalContext.current
     val view = LocalView.current
     val windowWidth = LocalWindowWidthState.current
-    val sheetState by dialogViewModel.sheetStateFlow.collectAsStateWithLifecycle()
     val cookiesViewModel: CookiesViewModel = koinViewModel()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -97,10 +96,21 @@ fun AppEntry(dialogViewModel: DownloadDialogViewModel) {
         }
     }
 
-    if (sheetState is DownloadDialogViewModel.SheetState.Configure) {
-        if (navController.currentDestination?.route != Route.HOME) {
-            navController.popBackStack(route = Route.HOME, inclusive = false, saveState = true)
-        }
+    LaunchedEffect(dialogViewModel, navController) {
+        combine(dialogViewModel.sheetValueFlow, dialogViewModel.sheetStateFlow) {
+                sheetValue,
+                sheetState ->
+                sheetValue to sheetState
+            }
+            .collect { (sheetValue, sheetState) ->
+                if (
+                    sheetValue == DownloadDialogViewModel.SheetValue.Expanded &&
+                        sheetState is DownloadDialogViewModel.SheetState.Configure &&
+                        navController.currentDestination?.route != Route.HOME
+                ) {
+                    navController.popBackStack(route = Route.HOME, inclusive = false)
+                }
+            }
     }
 
     val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
@@ -121,9 +131,10 @@ fun AppEntry(dialogViewModel: DownloadDialogViewModel) {
             showQuickSettings = true,
             gesturesEnabled = currentRoute == Route.HOME,
             onDismissRequest = { drawerState.close() },
-            onNavigateToRoute = {
-                if (currentRoute != it) {
-                    navController.navigate(it) {
+            onNavigateToRoute = { route ->
+                val targetRoute = if (route == Route.SETTINGS) Route.SETTINGS_PAGE else route
+                if (navController.currentDestination?.route != targetRoute) {
+                    navController.navigate(targetRoute) {
                         launchSingleTop = true
                         popUpTo(route = Route.HOME)
                     }
@@ -156,7 +167,9 @@ fun AppEntry(dialogViewModel: DownloadDialogViewModel) {
                 animatedComposableVariant(Route.TASK_LIST) {
                     TaskListPage(
                         onNavigateBack = onNavigateBack,
-                        onNavigateToDetail = { navController.navigate(Route.TASK_LOG id it) },
+                        onNavigateToDetail = {
+                            navController.navigate(Route.TASK_LOG id it) { launchSingleTop = true }
+                        },
                     )
                 }
                 slideInVerticallyComposable(
@@ -190,9 +203,6 @@ fun NavGraphBuilder.settingsGraph(
     cookiesViewModel: CookiesViewModel,
 ) {
     navigation(startDestination = Route.SETTINGS_PAGE, route = Route.SETTINGS) {
-        animatedComposable(Route.DOWNLOAD_DIRECTORY) {
-            DownloadDirectoryPreferences(onNavigateBack)
-        }
         animatedComposable(Route.SETTINGS_PAGE) {
             SettingsPage(onNavigateBack = onNavigateBack, onNavigateTo = onNavigateTo)
         }

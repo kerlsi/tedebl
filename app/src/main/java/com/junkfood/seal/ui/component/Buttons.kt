@@ -67,11 +67,13 @@ fun TextButtonWithIcon(
     icon: ImageVector,
     text: String,
     contentColor: Color = MaterialTheme.colorScheme.primary,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     TextButton(
         modifier = modifier,
         onClick = onClick,
+        enabled = enabled,
         contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
         colors = ButtonDefaults.textButtonColors(contentColor = contentColor),
     ) {
@@ -158,7 +160,7 @@ fun LinkButton(
     val uriHandler = LocalUriHandler.current
     TextButtonWithIcon(
         modifier = modifier,
-        onClick = { uriHandler.openUri(link) },
+        onClick = { uriHandler.runCatching { openUri(link) } },
         icon = icon,
         text = text,
     )

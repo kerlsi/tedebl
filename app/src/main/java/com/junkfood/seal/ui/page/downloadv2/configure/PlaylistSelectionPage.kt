@@ -36,6 +36,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -238,9 +239,11 @@ fun PlaylistSelectionPageImpl(
         ) {
             mutableStateListOf()
         }
+    val selectedItemSet by remember { derivedStateOf { selectedItems.toHashSet() } }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var showDialog by remember { mutableStateOf(false) }
-    val playlistCount = result.entries?.size ?: 0
+    val entries = result.entries ?: emptyList()
+    val playlistCount = entries.size
 
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -350,8 +353,14 @@ fun PlaylistSelectionPageImpl(
                     )
                 }
 
-                itemsIndexed(items = result.entries ?: emptyList()) { indexFromZero, entry ->
+                itemsIndexed(
+                    items = entries,
+                    key = { indexFromZero, entry ->
+                        "${indexFromZero}_${entry.id ?: entry.url ?: ""}"
+                    },
+                ) { indexFromZero, entry ->
                     val index = indexFromZero + 1
+                    val isSelected = index in selectedItemSet
                     TooltipBox(
                         state = rememberTooltipState(),
                         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(),
@@ -366,9 +375,9 @@ fun PlaylistSelectionPageImpl(
                                     ?: entry.uploader
                                     ?: result.channel
                                     ?: result.uploader,
-                            selected = selectedItems.contains(index),
+                            selected = isSelected,
                             onClick = {
-                                if (selectedItems.contains(index)) selectedItems.remove(index)
+                                if (isSelected) selectedItems.remove(index)
                                 else selectedItems.add(index)
                             },
                         )

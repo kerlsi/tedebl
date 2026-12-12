@@ -23,9 +23,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.junkfood.seal.App
 import com.junkfood.seal.R
@@ -55,8 +57,18 @@ fun TroubleShootingPage(
     onBack: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
+    val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    fun openUrl(url: String) {
+        uriHandler
+            .runCatching { openUri(url) }
+            .onFailure {
+                clipboardManager.setText(AnnotatedString(url))
+                context.makeToast(R.string.link_copied)
+            }
+    }
 
     BasePreferencePage(
         modifier = modifier,
@@ -75,7 +87,7 @@ fun TroubleShootingPage(
                         title = "Seal Issue Tracker",
                         description = null,
                         icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                        onClick = { uriHandler.openUri(knownIssueUrlSeal) },
+                        onClick = { openUrl(knownIssueUrlSeal) },
                     )
 
                     val knownIssueUrlYtdlp = "https://github.com/yt-dlp/yt-dlp/issues/3766"
@@ -83,7 +95,7 @@ fun TroubleShootingPage(
                         title = "yt-dlp Issue Tracker",
                         description = null,
                         icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                        onClick = { uriHandler.openUri(knownIssueUrlYtdlp) },
+                        onClick = { openUrl(knownIssueUrlYtdlp) },
                     )
 
                     Spacer(Modifier.height(8.dp))
